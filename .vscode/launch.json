@@ -1,0 +1,14 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Spustit hru",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/Debug/hra-staveni-zakladny.exe",
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "Sestavit (Debug)",
+      "console": "integratedTerminal"
+    }
+  ]
+}

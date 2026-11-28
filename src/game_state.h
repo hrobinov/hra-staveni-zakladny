@@ -1,0 +1,29 @@
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <string>
+
+// Celý stav hry, který se ukládá.
+//
+// Když přidáš novou věc (nové vylepšení, budovu, surovinu...), stačí ji
+// zapsat do jedné z map. Když přidáš úplně nové pole, přidej ho i do
+// serialize() a bude se samo ukládat i načítat.
+struct GameState
+{
+  std::map<std::string, int64_t> upgrades;   // dlouhodobá vylepšení, např. upgrades["tezba"] = 3
+  std::map<std::string, int64_t> buildings;  // odemčené / postavené budovy
+  std::map<std::string, int64_t> heroes;     // hrdinové a jejich úrovně
+  std::map<std::string, int64_t> resources;  // suroviny
+  int64_t gamesStarted = 0;
+
+  template <class Archive>
+  void serialize(Archive& archive)
+  {
+    archive.field("upgrades", this->upgrades);
+    archive.field("buildings", this->buildings);
+    archive.field("heroes", this->heroes);
+    archive.field("resources", this->resources);
+    archive.field("gamesStarted", this->gamesStarted);
+  }
+};
