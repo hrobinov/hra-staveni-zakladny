@@ -1,0 +1,5 @@
+{
+  // F5 here starts launch.json ("Spustit hru") instead of the global
+  // run-geneticka shortcut in the user's keybindings.json.
+  "keys.f5StartsDebugging": true
+}
