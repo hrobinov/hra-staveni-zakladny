@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stavění základny</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <main class="screen">
+    <h1 class="game-title">Stavění základny</h1>
+
+    <section class="panel" aria-labelledby="menu-heading">
+      <header class="panel-title" id="menu-heading">Hlavní menu</header>
+
+      <div class="panel-inner">
+        <nav class="menu" aria-label="Hlavní menu">
+          <button class="btn" type="button" data-action="start">Začít hru</button>
+          <button class="btn" type="button" data-action="upgrades">Dlouhodobá vylepšení</button>
+          <button class="btn" type="button" data-action="buildings">Budovy</button>
+          <button class="btn" type="button" data-action="heroes">Hrdinové</button>
+        </nav>
+
+        <div class="menu-separator"></div>
+
+        <button class="btn btn-exit" type="button" data-action="exit">Konec</button>
+      </div>
+    </section>
+
+    <p class="save-info" id="save-info"></p>
+  </main>
+
+  <div class="overlay" id="exit-overlay" hidden>
+    <section class="panel panel-small" role="dialog" aria-modal="true" aria-labelledby="exit-heading">
+      <header class="panel-title" id="exit-heading">Hra uložena</header>
+      <div class="panel-inner">
+        <p class="dialog-text">Veškerý postup byl uložen. Okno teď můžeš zavřít.</p>
+        <button class="btn" type="button" data-action="back">Zpět do menu</button>
+      </div>
+    </section>
+  </div>
+
+  <footer class="version">verze 0.1.0</footer>
+
+  <script src="js/save.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>

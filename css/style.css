@@ -1,0 +1,203 @@
+/* Tmavý industriální styl: zkosené kovové panely, robustní tlačítka, oranžové zvýraznění. */
+
+:root {
+  --bg: #1b1a19;
+  --bg-grid: rgba(255, 255, 255, 0.025);
+  --panel: #403f3e;
+  --panel-dark: #2c2b2a;
+  --panel-inner: #313030;
+  --edge-light: #6a6866;
+  --edge-dark: #141312;
+  --text: #ecebe8;
+  --text-dim: #a8a5a0;
+  --title: #ffe6c0;
+  --btn: #8e8c89;
+  --btn-light: #b5b3af;
+  --btn-dark: #5a5856;
+  --btn-text: #121110;
+  --accent: #f2a33a;
+  --accent-light: #ffc66e;
+  --accent-dark: #b36b12;
+  --exit: #b33a2e;
+  --exit-light: #dd5a4b;
+  --exit-dark: #6e1d16;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background-color: var(--bg);
+  background-image:
+    linear-gradient(var(--bg-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--bg-grid) 1px, transparent 1px),
+    radial-gradient(ellipse at center, #2a2826 0%, var(--bg) 75%);
+  background-size: 32px 32px, 32px 32px, 100% 100%;
+  color: var(--text);
+  font-family: "Segoe UI", "Trebuchet MS", Arial, sans-serif;
+  user-select: none;
+}
+
+.screen {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+  padding: 32px 16px;
+}
+
+.game-title {
+  margin: 0;
+  font-size: clamp(32px, 6vw, 56px);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--title);
+  text-shadow:
+    0 2px 0 #7a4a10,
+    0 4px 0 #3d2508,
+    0 8px 18px rgba(0, 0, 0, 0.7);
+  text-align: center;
+}
+
+/* ---------- Panel ---------- */
+
+.panel {
+  width: min(380px, 100%);
+  background: var(--panel);
+  border: 2px solid var(--edge-dark);
+  box-shadow:
+    inset 2px 2px 0 var(--edge-light),
+    inset -2px -2px 0 var(--panel-dark),
+    0 10px 30px rgba(0, 0, 0, 0.65);
+  padding: 6px 10px 12px;
+}
+
+.panel-title {
+  padding: 4px 4px 8px;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--title);
+  text-shadow: 0 1px 0 #000;
+}
+
+.panel-inner {
+  background: var(--panel-inner);
+  border: 1px solid var(--edge-dark);
+  box-shadow:
+    inset 2px 2px 4px rgba(0, 0, 0, 0.6),
+    inset -1px -1px 0 rgba(255, 255, 255, 0.06);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.menu {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.menu-separator {
+  height: 2px;
+  margin: 6px 0;
+  background: var(--edge-dark);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* ---------- Tlačítka ---------- */
+
+.btn {
+  display: block;
+  width: 100%;
+  padding: 10px 16px;
+  font: inherit;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--btn-text);
+  text-align: center;
+  background: linear-gradient(var(--btn-light), var(--btn) 45%, var(--btn-dark));
+  border: 2px solid var(--edge-dark);
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.45),
+    inset -1px -1px 0 rgba(0, 0, 0, 0.35),
+    0 2px 0 rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+  transition: filter 80ms ease;
+}
+
+.btn:hover,
+.btn:focus-visible {
+  background: linear-gradient(var(--accent-light), var(--accent) 45%, var(--accent-dark));
+  outline: none;
+}
+
+.btn:active {
+  transform: translateY(2px);
+  box-shadow:
+    inset 1px 1px 3px rgba(0, 0, 0, 0.5),
+    0 0 0 rgba(0, 0, 0, 0);
+  filter: brightness(0.92);
+}
+
+.btn-exit {
+  color: #fff3f0;
+  text-shadow: 0 1px 0 #000;
+  background: linear-gradient(var(--exit-light), var(--exit) 45%, var(--exit-dark));
+}
+
+.btn-exit:hover,
+.btn-exit:focus-visible {
+  background: linear-gradient(#f07a6c, var(--exit-light) 45%, var(--exit));
+}
+
+/* ---------- Ostatní ---------- */
+
+.save-info {
+  min-height: 1.2em;
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-dim);
+  text-align: center;
+}
+
+.version {
+  position: fixed;
+  right: 12px;
+  bottom: 8px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.7);
+}
+
+.overlay[hidden] {
+  display: none;
+}
+
+.panel-small {
+  width: min(340px, 100%);
+}
+
+.dialog-text {
+  margin: 0 0 4px;
+  line-height: 1.45;
+}
