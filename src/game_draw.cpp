@@ -180,10 +180,15 @@ float heroSlotWidth()
 
 // ---------- Souřadnice a rozvržení ----------
 
-// Výška dole zabraná lištou hrdinů a nápovědou.
+static float buildingSlotHeight()
+{
+  return heroSlotSize() * 0.8f;
+}
+
+// Výška dole zabraná lištou hrdinů, lištou budov a nápovědou.
 static float bottomReserved()
 {
-  return heroSlotSize() + 2 * HERO_BAR_PADDING + 12.0f + 30.0f;
+  return heroSlotSize() + 2 * HERO_BAR_PADDING + 12.0f + buildingSlotHeight() + 2 * HERO_BAR_PADDING + 8.0f + 30.0f;
 }
 
 float Game::baseTileSize() const
@@ -305,9 +310,25 @@ Rectangle Game::heroSlotRect(int index) const
   return {bar.x + HERO_BAR_PADDING + index * (w + HERO_SLOT_GAP), bar.y + HERO_BAR_PADDING, w, s};
 }
 
+Rectangle Game::buildingBarRect() const
+{
+  const Rectangle heroBar = this->heroBarRect();
+  const float height = buildingSlotHeight() + 2 * HERO_BAR_PADDING;
+  return {heroBar.x, heroBar.y - height - 8.0f, heroBar.width, height};
+}
+
+Rectangle Game::buildingSlotRect(int index) const
+{
+  const Rectangle bar = this->buildingBarRect();
+  const float w = heroSlotWidth();
+  return {bar.x + HERO_BAR_PADDING + index * (w + HERO_SLOT_GAP), bar.y + HERO_BAR_PADDING, w, buildingSlotHeight()};
+}
+
+// Je myš nad lištou hrdinů nebo budov (tam se neklikne do mapy)?
 bool Game::isMouseOverHeroBar() const
 {
-  return CheckCollisionPointRec(GetMousePosition(), this->heroBarRect());
+  return CheckCollisionPointRec(GetMousePosition(), this->heroBarRect()) ||
+         CheckCollisionPointRec(GetMousePosition(), this->buildingBarRect());
 }
 
 // ---------- Ovládání ----------
@@ -320,11 +341,19 @@ void Game::handleInput()
     if (IsKeyPressed(KEY_ONE + i) && this->isUnlocked(static_cast<UnitType>(i)))
     {
       this->selectedHero = this->selectedHero == i ? -1 : i;
+      this->selectedBuilding = -1;
       this->dragging = false;
     }
+  if (IsKeyPressed(KEY_Q) && this->isBuildingUnlocked(BuildingType::Earner))
+  {
+    this->selectedBuilding = this->selectedBuilding == 0 ? -1 : 0;
+    this->selectedHero = -1;
+    this->dragging = false;
+  }
   if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT))
   {
     this->selectedHero = -1;
+    this->selectedBuilding = -1;
     this->dragging = false;
   }
 
@@ -341,13 +370,29 @@ void Game::handleInput()
             CheckCollisionPointRec(GetMousePosition(), this->heroSlotRect(i)))
         {
           this->selectedHero = this->selectedHero == i ? -1 : i;
+          this->selectedBuilding = -1;
+          this->dragging = false;
+        }
+      for (int i = 0; i < BUILDING_TYPE_COUNT; ++i)
+        if (this->isBuildingUnlocked(static_cast<BuildingType>(i)) &&
+            CheckCollisionPointRec(GetMousePosition(), this->buildingSlotRect(i)))
+        {
+          this->selectedBuilding = this->selectedBuilding == i ? -1 : i;
+          this->selectedHero = -1;
           this->dragging = false;
         }
       return;
     }
 
     const Tile tile = this->tileUnderMouse();
-    if (this->selectedHero >= 0 &&
+    if (this->selectedBuilding >= 0)
+    {
+      if (this->canBuyBuilding(static_cast<BuildingType>(this->selectedBuilding), tile))
+        this->tryBuyBuilding(static_cast<BuildingType>(this->selectedBuilding), tile);
+      else
+        this->panning = true;
+    }
+    else if (this->selectedHero >= 0 &&
         this->canBuy(static_cast<UnitType>(this->selectedHero), tile) != BuyResult::None)
       this->tryBuyUnit(static_cast<UnitType>(this->selectedHero), tile);
     else if (this->selectedHero < 0 && this->soldierAt(tile))
@@ -376,9 +421,10 @@ Result Game::draw()
     if (this->screen == Screen::Playing)
     {
       // Esc nejdřív zruší výběr / přetahování, teprve potom pauza.
-      if (this->selectedHero >= 0 || this->dragging)
+      if (this->selectedHero >= 0 || this->selectedBuilding >= 0 || this->dragging)
       {
         this->selectedHero = -1;
+        this->selectedBuilding = -1;
         this->dragging = false;
         this->panning = false;
       }
@@ -401,6 +447,16 @@ Result Game::draw()
   this->drawHouse();
 
   const float t = this->tileSize();
+  for (const Building& building : this->buildings)
+  {
+    const BuildingInfo& info = buildingInfo(building.type);
+    const float pop = 1.0f + 0.3f * std::sin(building.popIn * PI);
+    const Vector2 p = this->toScreen({static_cast<float>(building.tile.x), static_cast<float>(building.tile.y)});
+    drawBuildingIcon(p, t * pop, building.type, 1.0f - building.timer / info.interval, 1.0f);
+    if (building.hitFlash > 0.0f)
+      DrawRectangleRec({p.x - 0.34f * t, p.y - 0.45f * t, 0.68f * t, 0.78f * t},
+                       Color{255, 40, 40, static_cast<unsigned char>(building.hitFlash / 0.2f * 110)});
+  }
   for (const Soldier& soldier : this->soldiers)
   {
     const bool held = this->dragging && soldier.tile == this->dragFrom;
@@ -443,25 +499,13 @@ Result Game::draw()
     gui::drawTextCentered(gui::boldFont(), label, {center.x, center.y + 1}, fontSize, WHITE);
   }
 
-  // Ukazatele životů hrdinů a zombíků.
-  // Hrdinové mají vždy čárku s nápisem „životy/maximum“.
+  // Hrdinové a budovy mají vždy čárku s nápisem „životy/maximum“.
   for (const Soldier& soldier : this->soldiers)
-  {
-    const int maxHp = unitInfo(soldier.type).hp;
-    const Vector2 center = this->toScreen({static_cast<float>(soldier.tile.x), soldier.tile.y - 0.4f});
-    const float width = 0.62f * t;
-    const float height = std::max(12.0f, 0.17f * t);
-    const Rectangle back = {center.x - width / 2, center.y - height / 2, width, height};
-    const float ratio = std::clamp(static_cast<float>(soldier.hp) / static_cast<float>(maxHp), 0.0f, 1.0f);
-    const Color fill = ratio > 0.5f ? Color{70, 170, 60, 255} : (ratio > 0.25f ? Color{200, 160, 40, 255} : DANGER);
-    DrawRectangleRounded({back.x - 2, back.y - 2, back.width + 4, back.height + 4}, 0.4f, 6, Color{15, 12, 10, 225});
-    DrawRectangleRounded(back, 0.4f, 6, Color{40, 30, 26, 255});
-    if (ratio > 0.0f)
-      DrawRectangleRounded({back.x, back.y, back.width * ratio, back.height}, 0.4f, 6, fill);
-    const char* label = TextFormat("%d/%d", soldier.hp, maxHp);
-    gui::drawTextCentered(gui::boldFont(), label, {center.x + 1, center.y + 2}, height * 0.95f, BLACK);
-    gui::drawTextCentered(gui::boldFont(), label, {center.x, center.y + 1}, height * 0.95f, WHITE);
-  }
+    this->drawHpLabel({static_cast<float>(soldier.tile.x), soldier.tile.y - 0.4f}, soldier.hp,
+                      unitMaxHp(soldier.type, soldier.level));
+  for (const Building& building : this->buildings)
+    this->drawHpLabel({static_cast<float>(building.tile.x), building.tile.y - 0.47f}, building.hp,
+                      buildingInfo(building.type).hp);
   for (const Zombie& zombie : this->zombies)
     if (zombie.hp < ZOMBIE_MAX_HP)
       this->drawHealthBar({zombie.position.x, zombie.position.y - 0.38f}, 0.45f, zombie.hp, ZOMBIE_MAX_HP);
@@ -469,6 +513,7 @@ Result Game::draw()
   this->drawCoinPopups();
   this->drawVignette();
   this->drawHud();
+  this->drawBuildingBar();
   this->drawHeroBar();
 
   if (playing && this->dragging)
@@ -593,12 +638,26 @@ void Game::drawTileHighlight() const
   if (this->isMouseOverHeroBar())
     return;
   const Tile hovered = this->tileUnderMouse();
+  if (hovered.x == 0 && hovered.y == 0 && this->selectedHero < 0 && this->selectedBuilding < 0 && !this->dragging)
+  {
+    // Najetí na domeček.
+    const float t = this->tileSize();
+    const Vector2 p = this->toScreen({-0.5f, -0.5f});
+    DrawRectangleRoundedLinesEx({p.x + 3, p.y + 3, t - 6, t - 6}, 0.15f, 6, 3.0f, Color{255, 255, 255, 200});
+    return;
+  }
   if (!isBuildTile(hovered))
     return;
 
   Color color = BLANK;
   int range = 0;  // dosah hrdiny, který by tu stál
-  if (this->selectedHero >= 0)
+  if (this->selectedBuilding >= 0)
+  {
+    const BuildingType type = static_cast<BuildingType>(this->selectedBuilding);
+    if (this->canBuyBuilding(type, hovered))
+      color = this->gold >= buildingInfo(type).cost ? ACCENT : DANGER;
+  }
+  else if (this->selectedHero >= 0)
   {
     const UnitType type = static_cast<UnitType>(this->selectedHero);
     range = unitInfo(type).range;
@@ -627,6 +686,8 @@ void Game::drawTileHighlight() const
     color = Color{255, 255, 255, 200};
     range = unitInfo(soldier->type).range;
   }
+  else if (this->buildingAt(hovered))
+    color = Color{255, 255, 255, 200};
 
   if (color.a == 0)
     return;
@@ -923,13 +984,14 @@ void Game::drawCoinPopups() const
   {
     const float alpha = std::clamp(1.0f - popup.age * popup.age, 0.0f, 1.0f);
     const float scale = 1.0f + 0.3f * std::max(0.0f, 1.0f - popup.age * 5.0f);
-    const Vector2 p = this->toScreen({-0.15f, -1.0f - popup.age * 0.6f});
+    const Vector2 p = this->toScreen({popup.position.x, popup.position.y - popup.age * 0.6f});
     const float radius = 0.13f * t * scale;
     drawCoin({p.x - radius * 0.9f, p.y}, radius, alpha);
     const Vector2 textPosition = {p.x + radius * 0.4f, p.y - gui::BOLD_FONT_SIZE * 0.5f};
-    DrawTextEx(gui::boldFont(), "+1", {textPosition.x + 1, textPosition.y + 2}, gui::BOLD_FONT_SIZE, 0.0f,
+    const char* amount = TextFormat("+%d", popup.amount);
+    DrawTextEx(gui::boldFont(), amount, {textPosition.x + 1, textPosition.y + 2}, gui::BOLD_FONT_SIZE, 0.0f,
                Fade(BLACK, alpha * 0.8f));
-    DrawTextEx(gui::boldFont(), "+1", textPosition, gui::BOLD_FONT_SIZE, 0.0f, Fade(COIN_LIGHT, alpha));
+    DrawTextEx(gui::boldFont(), amount, textPosition, gui::BOLD_FONT_SIZE, 0.0f, Fade(COIN_LIGHT, alpha));
   }
 }
 
@@ -1040,7 +1102,7 @@ void Game::drawHeroBar() const
     auto drawStats = [&](const UnitInfo& info, Color color) {
       const float lineY = inner.y + 21;
       const float step = smallSize + 1;
-      DrawTextEx(gui::regularFont(), TextFormat("%d %s", info.hp, livesWord(info.hp)), {statsX, lineY}, smallSize,
+      DrawTextEx(gui::regularFont(), TextFormat("%d %s", info.hp[0], livesWord(info.hp[0])), {statsX, lineY}, smallSize,
                  0.0f, color);
       DrawTextEx(gui::regularFont(), TextFormat("zranění %g", static_cast<double>(info.damage[0])),
                  {statsX, lineY + step}, smallSize, 0.0f, color);
@@ -1128,12 +1190,127 @@ void Game::drawHeroBar() const
 
   // Nápověda nad lištou.
   const char* hint =
-    this->selectedHero >= 0
-      ? "Klikej na volná políčka, nebo rovnou na stejného hrdinu 1. úrovně  ·  pravé tlačítko nebo Esc = zrušit výběr"
-      : "Vyber hrdinu (1, 2)  ·  hrdiny přetahuj myší, dva stejné spoj  ·  mapa: táhni myší / W A S D, kolečko = zoom, mezerník = střed";
+    this->selectedBuilding >= 0
+      ? "Klikej na volná políčka a stav budovu  ·  pravé tlačítko nebo Esc = zrušit výběr"
+      : this->selectedHero >= 0
+          ? "Klikej na volná políčka, nebo rovnou na stejného hrdinu 1. úrovně  ·  pravé tlačítko nebo Esc = zrušit výběr"
+          : "Vyber hrdinu (1, 2) nebo budovu (Q)  ·  hrdiny přetahuj myší, dva stejné spoj  ·  mapa: táhni myší / W A S D, kolečko = zoom";
   const Vector2 hintSize = MeasureTextEx(gui::regularFont(), hint, gui::REGULAR_FONT_SIZE, 0.0f);
-  drawLabel(hint, {(GetScreenWidth() - hintSize.x) / 2, bar.y - hintSize.y - 8}, gui::color::text,
+  drawLabel(hint, {(GetScreenWidth() - hintSize.x) / 2, this->buildingBarRect().y - hintSize.y - 8}, gui::color::text,
             &gui::regularFont(), gui::REGULAR_FONT_SIZE);
+}
+
+void Game::drawHpLabel(Vector2 worldCenter, int hp, int maxHp) const
+{
+  const float t = this->tileSize();
+  const Vector2 center = this->toScreen(worldCenter);
+  const float width = 0.62f * t;
+  const float height = std::max(12.0f, 0.17f * t);
+  const Rectangle back = {center.x - width / 2, center.y - height / 2, width, height};
+  const float ratio = std::clamp(static_cast<float>(hp) / static_cast<float>(maxHp), 0.0f, 1.0f);
+  const Color fill = ratio > 0.5f ? Color{70, 170, 60, 255} : (ratio > 0.25f ? Color{200, 160, 40, 255} : DANGER);
+  DrawRectangleRounded({back.x - 2, back.y - 2, back.width + 4, back.height + 4}, 0.4f, 6, Color{15, 12, 10, 225});
+  DrawRectangleRounded(back, 0.4f, 6, Color{40, 30, 26, 255});
+  if (ratio > 0.0f)
+    DrawRectangleRounded({back.x, back.y, back.width * ratio, back.height}, 0.4f, 6, fill);
+  const char* label = TextFormat("%d/%d", hp, maxHp);
+  gui::drawTextCentered(gui::boldFont(), label, {center.x + 1, center.y + 2}, height * 0.95f, BLACK);
+  gui::drawTextCentered(gui::boldFont(), label, {center.x, center.y + 1}, height * 0.95f, WHITE);
+}
+
+void Game::drawBuildingBar() const
+{
+  const Rectangle bar = this->buildingBarRect();
+  const float h = buildingSlotHeight();
+
+  DrawRectangleRec({bar.x + 4, bar.y + 6, bar.width, bar.height}, Color{0, 0, 0, 100});
+  DrawRectangleRec(bar, gui::color::edgeDark);
+  DrawRectangleRec({bar.x + 2, bar.y + 2, bar.width - 4, bar.height - 4}, gui::color::panel);
+  DrawRectangleRec({bar.x + 2, bar.y + 2, bar.width - 4, 2}, gui::color::edgeLight);
+
+  const Vector2 mouse = GetMousePosition();
+  for (int i = 0; i < BUILDING_SLOT_COUNT; ++i)
+  {
+    const Rectangle r = this->buildingSlotRect(i);
+    const bool hover = this->screen == Screen::Playing && CheckCollisionPointRec(mouse, r);
+    const bool selected = this->selectedBuilding == i;
+    DrawRectangleRec(r, gui::color::edgeDark);
+    const Rectangle inner = {r.x + 2, r.y + 2, r.width - 4, r.height - 4};
+
+    if (i >= BUILDING_TYPE_COUNT || !this->isBuildingUnlocked(static_cast<BuildingType>(i)))
+    {
+      DrawRectangleRec(inner, Color{34, 33, 33, 255});
+      drawPadlock({inner.x + inner.width / 2, inner.y + inner.height * 0.42f}, h * 0.42f, Color{90, 88, 85, 255});
+      const char* name = i < BUILDING_TYPE_COUNT ? buildingInfo(static_cast<BuildingType>(i)).shortName : "???";
+      drawFittedCentered(gui::regularFont(), name, {inner.x + inner.width / 2, inner.y + inner.height - 11},
+                         gui::REGULAR_FONT_SIZE, inner.width - 8, Color{110, 108, 104, 255});
+      continue;
+    }
+
+    const BuildingType type = static_cast<BuildingType>(i);
+    const BuildingInfo& info = buildingInfo(type);
+    const Color top = selected ? Color{120, 84, 34, 255} : (hover ? Color{76, 74, 72, 255} : Color{62, 61, 60, 255});
+    const Color bottom = selected ? Color{70, 48, 18, 255} : Color{42, 41, 41, 255};
+    DrawRectangleGradientV(static_cast<int>(inner.x), static_cast<int>(inner.y), static_cast<int>(inner.width),
+                           static_cast<int>(inner.height), top, bottom);
+
+    drawBuildingIcon({inner.x + inner.height * 0.45f, inner.y + inner.height * 0.52f}, h * 0.75f, type, 0.0f, 1.0f);
+    const float statsX = inner.x + inner.height * 0.9f;
+    const float small = 14.0f;
+    DrawTextEx(gui::regularFont(), TextFormat("%d %s", info.hp, livesWord(info.hp)), {statsX, inner.y + 20}, small,
+               0.0f, Color{220, 218, 214, 255});
+    DrawTextEx(gui::regularFont(), TextFormat("+%d za %g s", info.goldPerTick, static_cast<double>(info.interval)),
+               {statsX, inner.y + 20 + small + 1}, small, 0.0f, Color{220, 218, 214, 255});
+
+    drawLabel("Q", {inner.x + 5, inner.y + 2}, gui::color::textDim, &gui::regularFont(), gui::REGULAR_FONT_SIZE);
+    const bool affordable = this->gold >= info.cost;
+    const char* cost = TextFormat("%d", info.cost);
+    const Vector2 costSize = MeasureTextEx(gui::boldFont(), cost, gui::BOLD_FONT_SIZE, 0.0f);
+    drawLabel(cost, {inner.x + inner.width - costSize.x - 6, inner.y + 1}, affordable ? COIN_LIGHT : DANGER);
+    drawCoin({inner.x + inner.width - costSize.x - 17, inner.y + 13}, 8);
+    drawFittedCentered(gui::boldFont(), info.shortName, {inner.x + inner.width / 2, inner.y + inner.height - 11},
+                       gui::REGULAR_FONT_SIZE + 1, inner.width - 8, gui::color::text);
+
+    if (selected)
+    {
+      const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(GetTime()) * 5.0f);
+      DrawRectangleLinesEx({r.x - 2, r.y - 2, r.width + 4, r.height + 4}, 3.0f, Fade(ACCENT, 0.7f + 0.3f * pulse));
+    }
+    else if (hover)
+      DrawRectangleLinesEx(r, 2.0f, Color{200, 198, 194, 255});
+  }
+}
+
+void drawBuildingIcon(Vector2 c, float t, BuildingType, float progress, float alpha)
+{
+  auto f = [&](Color color) { return Fade(color, alpha * color.a / 255.0f); };
+  DrawEllipse(static_cast<int>(c.x), static_cast<int>(c.y + 0.34f * t), 0.4f * t, 0.09f * t, f(Color{0, 0, 0, 70}));
+
+  // Kamenný základ a stěny z prken.
+  DrawRectangleRec({c.x - 0.36f * t, c.y + 0.22f * t, 0.72f * t, 0.12f * t}, f(STONE_DARK));
+  DrawRectangleRec({c.x - 0.34f * t, c.y + 0.23f * t, 0.68f * t, 0.09f * t}, f(STONE));
+  const Rectangle walls = {c.x - 0.31f * t, c.y - 0.14f * t, 0.62f * t, 0.37f * t};
+  DrawRectangleRec(walls, f(Color{168, 122, 70, 255}));
+  for (float x = walls.x + 0.1f * t; x < walls.x + walls.width; x += 0.1f * t)
+    DrawLineEx({x, walls.y}, {x, walls.y + walls.height}, 1.5f, f(Color{120, 84, 44, 255}));
+  DrawRectangleLinesEx(walls, 2.0f, f(WOOD_OUTLINE));
+
+  // Zelená střecha.
+  const Vector2 top = {c.x, c.y - 0.46f * t};
+  const Vector2 left = {c.x - 0.42f * t, c.y - 0.1f * t};
+  const Vector2 right = {c.x + 0.42f * t, c.y - 0.1f * t};
+  DrawTriangle({top.x, top.y - 2}, {left.x - 3, left.y + 2}, {right.x + 3, right.y + 2}, f(WOOD_OUTLINE));
+  DrawTriangle(top, left, right, f(Color{58, 112, 92, 255}));
+  DrawLineEx(top, left, 3.0f, f(Color{86, 150, 124, 255}));
+
+  // Zlatá mince na průčelí a kolem ní kroužek, jak se blíží další výdělek.
+  const Vector2 emblem = {c.x, c.y + 0.05f * t};
+  const float r = 0.13f * t;
+  DrawCircleV(emblem, r * 1.45f, f(Color{40, 30, 20, 220}));
+  if (progress > 0.0f)
+    DrawRing(emblem, r * 1.15f, r * 1.42f, -90.0f, -90.0f + 360.0f * std::clamp(progress, 0.0f, 1.0f), 32,
+             f(COIN_LIGHT));
+  drawCoin(emblem, r, alpha);
 }
 
 void Game::drawTooltip() const
@@ -1141,6 +1318,24 @@ void Game::drawTooltip() const
   const Vector2 mouse = GetMousePosition();
   if (this->isMouseOverHeroBar())
   {
+    for (int i = 0; i < BUILDING_SLOT_COUNT; ++i)
+      if (CheckCollisionPointRec(mouse, this->buildingSlotRect(i)))
+      {
+        if (i >= BUILDING_TYPE_COUNT)
+          drawBubble("Zamčeno: brzy nová budova", Color{110, 108, 104, 255}, false);
+        else
+        {
+          const BuildingInfo& info = buildingInfo(static_cast<BuildingType>(i));
+          if (this->isBuildingUnlocked(static_cast<BuildingType>(i)))
+            drawBubble(TextFormat("%s: %d zlaťáků  ·  %d %s  ·  vydělá %d %s každých %g s  ·  nejde přesouvat",
+                                  info.name, info.cost, info.hp, livesWord(info.hp), info.goldPerTick,
+                                  goldWord(info.goldPerTick), static_cast<double>(info.interval)),
+                       ACCENT, true);
+          else
+            drawBubble(TextFormat("%s: odemkni v menu Budovy za %d výdělků", info.name, info.shopPrice),
+                       Color{110, 108, 104, 255}, false);
+        }
+      }
     for (int i = 0; i < HERO_SLOT_COUNT; ++i)
       if (CheckCollisionPointRec(mouse, this->heroSlotRect(i)))
       {
@@ -1164,6 +1359,15 @@ void Game::drawTooltip() const
   }
 
   const Tile hovered = this->tileUnderMouse();
+  if (hovered.x == 0 && hovered.y == 0 && this->selectedHero < 0 && this->selectedBuilding < 0 && !this->dragging)
+  {
+    drawBubble(TextFormat("Domeček (základna) %d. úrovně  ·  životy %d/%d  ·  vydělá %d %s každé %g s  ·  když padne, "
+                          "prohraješ  ·  vylepšuje se v menu Budovy",
+                          this->houseLevel, this->baseHp, this->baseMaxHp, this->goldPerTick, goldWord(this->goldPerTick),
+                          static_cast<double>(this->goldInterval)),
+               Color{200, 198, 194, 255}, false);
+    return;
+  }
   if (!isBuildTile(hovered))
     return;
 
@@ -1182,6 +1386,28 @@ void Game::drawTooltip() const
                  MERGE, false, Color{200, 255, 180, 255});
     else
       drawBubble("Tady spojit nejde", DANGER, false, Color{255, 160, 150, 255});
+    return;
+  }
+
+  if (this->selectedBuilding >= 0)
+  {
+    const BuildingType type = static_cast<BuildingType>(this->selectedBuilding);
+    const BuildingInfo& info = buildingInfo(type);
+    if (!this->canBuyBuilding(type, hovered))
+      return;
+    const bool canAfford = this->gold >= info.cost;
+    drawBubble(TextFormat(canAfford ? "%s: %d" : "%s: %d (málo zlata)", info.name, info.cost), canAfford ? ACCENT : DANGER,
+               true, canAfford ? gui::color::text : Color{255, 160, 150, 255});
+    return;
+  }
+
+  if (const Building* building = this->buildingAt(hovered))
+  {
+    const BuildingInfo& info = buildingInfo(building->type);
+    drawBubble(TextFormat("%s  ·  životy %d/%d  ·  vydělá %d %s každých %g s  ·  další za %d s  ·  nejde přesouvat",
+                          info.name, building->hp, info.hp, info.goldPerTick, goldWord(info.goldPerTick),
+                          static_cast<double>(info.interval), static_cast<int>(std::ceil(building->timer))),
+               Color{200, 198, 194, 255}, false);
     return;
   }
 
@@ -1205,7 +1431,7 @@ void Game::drawTooltip() const
 
   if (const Soldier* soldier = this->soldierAt(hovered))
     drawBubble(TextFormat("%s %d. úrovně  ·  životy %d/%d  ·  zranění %g  ·  střílí každé %g s  ·  dosah %d",
-                          unitInfo(soldier->type).name, soldier->level, soldier->hp, unitInfo(soldier->type).hp,
+                          unitInfo(soldier->type).name, soldier->level, soldier->hp, unitMaxHp(soldier->type, soldier->level),
                           static_cast<double>(unitDamage(soldier->type, soldier->level)),
                           static_cast<double>(unitInfo(soldier->type).attackInterval), unitInfo(soldier->type).range),
                Color{200, 198, 194, 255}, false);

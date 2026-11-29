@@ -16,9 +16,7 @@
 namespace game
 {
 // ---------- Pravidla (zatím natvrdo, později je budou měnit vylepšení) ----------
-inline constexpr float GOLD_INTERVAL = 3.0f;     // +1 zlaťák za 3 sekundy
 inline constexpr int START_GOLD = 3;             // domeček má hned na začátku na prvního vojáka
-inline constexpr int BASE_MAX_HP = 5;            // později půjde zvýšit vylepšením
 inline constexpr int MAX_LEVEL = 3;
 inline constexpr float ZOMBIE_MAX_HP = 5.0f;     // voják 1. úrovně ho dá na 5 ran
 inline constexpr int ZOMBIE_DAMAGE = 1;
@@ -64,7 +62,7 @@ struct UnitInfo
   const char* heroKey;          // klíč v GameState::heroes; nullptr = odemčený od začátku
   int shopPrice;                // cena v obchodě Hrdinové (celkové výdělky)
   int cost;                     // cena ve hře (zlaťáky)
-  int hp;                       // životy
+  int hp[MAX_LEVEL];            // životy podle úrovně
   int range;                    // dosah: kolik políček do všech stran (i šikmo)
   float attackInterval;         // sekund mezi výstřely
   int maxLevel;                 // 2 stejné jednotky stejné úrovně = 1 o úroveň výš
@@ -74,9 +72,9 @@ struct UnitInfo
 };
 
 inline constexpr UnitInfo UNIT_INFO[] = {
-  {"Voják", nullptr, 0, 3, 3, 3, ATTACK_INTERVAL, 3, {1.0f, 1.9f, 1.9f}, 12.0f,  // 2. a 3. úroveň 1,9× silnější
+  {"Voják", nullptr, 0, 3, {3, 5, 8}, 3, ATTACK_INTERVAL, 3, {1.0f, 1.9f, 2.8f}, 12.0f,
    "Střílí na nejbližšího zombíka. Dva stejné spojíš do vyšší úrovně."},
-  {"Raketometník", "raketometnik", 50, 10, 2, 2, ATTACK_INTERVAL * 2, 1, {5.0f, 5.0f, 5.0f}, 7.0f,
+  {"Raketometník", "raketometnik", 50, 10, {2, 2, 2}, 2, ATTACK_INTERVAL * 2, 1, {5.0f, 5.0f, 5.0f}, 7.0f,
    "Raketa za 5 zabije zombíka jednou ranou, ale střílí 2× pomaleji."},
 };
 inline constexpr int UNIT_TYPE_COUNT = static_cast<int>(sizeof(UNIT_INFO) / sizeof(UNIT_INFO[0]));
@@ -89,6 +87,50 @@ inline const UnitInfo& unitInfo(UnitType type)
 inline float unitDamage(UnitType type, int level)
 {
   return unitInfo(type).damage[level - 1];
+}
+
+inline int unitMaxHp(UnitType type, int level)
+{
+  return unitInfo(type).hp[level - 1];
+}
+
+// ---------- Domeček (základna) ----------
+// Úrovně domečku; vylepšuje se v menu Budovy za celkové výdělky.
+struct HouseLevel
+{
+  int hp;          // životy
+  float interval;  // jak často vydělá (s)
+  int gold;        // kolik zlaťáků vydělá
+};
+
+inline constexpr HouseLevel HOUSE_LEVELS[] = {
+  {5, 3.0f, 1},   // 1. úroveň: 5 životů, 1 zlaťák každé 3 s
+  {10, 5.0f, 2},  // 2. úroveň: 10 životů, 2 zlaťáky každých 5 s
+};
+inline constexpr int HOUSE_MAX_LEVEL = static_cast<int>(sizeof(HOUSE_LEVELS) / sizeof(HOUSE_LEVELS[0]));
+inline constexpr int HOUSE_UPGRADE_PRICES[] = {30};  // cena vylepšení na 2., 3., … úroveň (výdělky)
+inline constexpr const char* HOUSE_UPGRADE_KEY = "domecek";
+
+inline int houseLevel(const GameState& state)
+{
+  auto it = state.upgrades.find(HOUSE_UPGRADE_KEY);
+  const int level = it == state.upgrades.end() ? 1 : static_cast<int>(it->second);
+  return level < 1 ? 1 : (level > HOUSE_MAX_LEVEL ? HOUSE_MAX_LEVEL : level);
+}
+
+inline const HouseLevel& houseStats(int level)
+{
+  return HOUSE_LEVELS[level - 1];
+}
+
+// „1 zlaťák“, „2 zlaťáky“, „5 zlaťáků“.
+inline const char* goldWord(int count)
+{
+  if (count == 1)
+    return "zlaťák";
+  if (count >= 2 && count <= 4)
+    return "zlaťáky";
+  return "zlaťáků";
 }
 
 // „1 život“, „2 životy“, „5 životů“.
@@ -201,8 +243,65 @@ struct Particle
 
 struct CoinPopup
 {
+  Vector2 position{-0.15f, -1.0f};  // kde vyskočí (výchozí: nad domečkem)
+  int amount = 1;
   float age = 0.0f;
 };
+
+// ---------- Budovy (stojí na políčkách jako hrdinové, ale nestřílí a nejdou přesouvat) ----------
+enum class BuildingType
+{
+  Earner,
+};
+
+struct BuildingInfo
+{
+  const char* name;
+  const char* shortName;  // do lišty
+  const char* unlockKey;  // klíč v GameState::buildings; nullptr = odemčená od začátku
+  int shopPrice;          // cena odemčení v menu Budovy (celkové výdělky)
+  int cost;               // cena ve hře (zlaťáky)
+  int hp;                 // životy
+  float interval;         // jak často vydělá (s)
+  int goldPerTick;        // kolik vydělá
+  const char* description;
+};
+
+inline constexpr BuildingInfo BUILDING_INFO[] = {
+  {"Základní vydělávárna", "Vydělávárna", "vydelavarna", 100, 15, 3, 5.0f, 1,
+   "Postav ji ve hře na políčko a každých 5 s ti vydělá 1 zlaťák. Nejde přesouvat."},
+};
+inline constexpr int BUILDING_TYPE_COUNT = static_cast<int>(sizeof(BUILDING_INFO) / sizeof(BUILDING_INFO[0]));
+inline constexpr int BUILDING_SLOT_COUNT = 5;  // lišta budov: zbytek jsou místa pro budoucí budovy
+inline constexpr float BUILDING_REACH = 0.7f;  // kam zombík dojde, než začne bouchat do budovy
+
+inline const BuildingInfo& buildingInfo(BuildingType type)
+{
+  return BUILDING_INFO[static_cast<int>(type)];
+}
+
+// Je budova odemčená (koupená v menu Budovy)?
+inline bool isBuildingUnlocked(const GameState& state, BuildingType type)
+{
+  const BuildingInfo& info = buildingInfo(type);
+  if (!info.unlockKey)
+    return true;
+  auto it = state.buildings.find(info.unlockKey);
+  return it != state.buildings.end() && it->second > 0;
+}
+
+struct Building
+{
+  BuildingType type = BuildingType::Earner;
+  Tile tile;
+  int hp = 3;
+  float timer = 0.0f;  // čas do dalšího výdělku
+  float hitFlash = 0.0f;
+  float popIn = 0.0f;
+};
+
+// Kreslení budovy (i v liště). `progress` 0–1 = jak blízko je další výdělek.
+void drawBuildingIcon(Vector2 screen, float tileSize, BuildingType type, float progress, float alpha);
 
 // Lišta hrdinů dole: políčko i = hrdina UnitType(i), zbytek jsou místa pro budoucí hrdiny.
 inline constexpr int HERO_SLOT_COUNT = 5;
@@ -266,6 +365,13 @@ public:
   MoveResult moveSoldier(Tile from, Tile to);
   bool canMerge(Tile from, Tile to) const;
 
+  // Budovy: staví se jen na volné políčko.
+  const Building* buildingAt(Tile tile) const;
+  bool canBuyBuilding(BuildingType type, Tile tile) const;
+  bool isBuildingUnlocked(BuildingType type) const { return game::isBuildingUnlocked(this->persistent, type); }
+  bool tryBuyBuilding(BuildingType type, Tile tile);
+  size_t getBuildingCount() const { return this->buildings.size(); }
+
   bool isGameOver() const { return this->screen == Screen::GameOver; }
   bool isVictory() const { return this->screen == Screen::Victory; }
   float getTime() const { return this->time; }
@@ -278,6 +384,8 @@ public:
 
 private:
   Soldier* findSoldier(Tile tile);
+  Building* findBuilding(Tile tile);
+  void updateBuildings(float dt);
   void spawnZombie();
   void updateSoldiers(float dt);
   void updateBullets(float dt);
@@ -299,6 +407,8 @@ private:
   Tile tileUnderMouse() const;
   Rectangle heroSlotRect(int index) const;
   Rectangle heroBarRect() const;
+  Rectangle buildingSlotRect(int index) const;
+  Rectangle buildingBarRect() const;
   bool isMouseOverHeroBar() const;
   void drawGround() const;
   void drawBuildTiles() const;
@@ -312,6 +422,8 @@ private:
   void drawVignette() const;
   void drawHud() const;
   void drawHeroBar() const;
+  void drawBuildingBar() const;
+  void drawHpLabel(Vector2 worldCenter, int hp, int maxHp) const;
   void drawTooltip() const;
   Result drawPauseDialog();
   Result drawGameOverDialog();
@@ -325,8 +437,11 @@ private:
   float time = 0.0f;
   int gold = START_GOLD;
   float goldTimer = 0.0f;
-  int baseMaxHp = BASE_MAX_HP;
-  int baseHp = BASE_MAX_HP;
+  int houseLevel = 1;                 // úroveň domečku (z menu Budovy)
+  float goldInterval = 3.0f;          // domeček vydělá goldPerTick každých goldInterval sekund
+  int goldPerTick = 1;
+  int baseMaxHp = 5;
+  int baseHp = 5;
   float baseHitFlash = 0.0f;
   float smokeTimer = 0.0f;
 
@@ -341,6 +456,7 @@ private:
 
   // Ovládání: vybraný hrdina v liště (-1 = nic, pak se vojáci přetahují myší).
   int selectedHero = -1;
+  int selectedBuilding = -1;  // vybraná budova v liště (-1 = nic)
   bool dragging = false;
   Tile dragFrom;
 
@@ -350,6 +466,7 @@ private:
   bool panning = false;
 
   std::vector<Soldier> soldiers;
+  std::vector<Building> buildings;
   std::vector<Zombie> zombies;
   std::vector<Bullet> bullets;
   std::vector<Particle> particles;

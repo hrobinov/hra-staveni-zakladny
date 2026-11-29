@@ -11,12 +11,13 @@
 #include "gui.h"
 #include "hero_shop.h"
 #include "base_screen.h"
+#include "buildings_shop.h"
 #include "save.h"
 
 namespace
 {
 const char* const GAME_TITLE = "Stavění základny";
-const char* const GAME_VERSION = "verze 0.4.0";
+const char* const GAME_VERSION = "verze 0.5.0";
 
 const float MENU_WIDTH = 380.0f;
 const float BUTTON_HEIGHT = 44.0f;
@@ -147,6 +148,7 @@ struct App
   bool allowSave = true;            // ve vývojářském režimu --screenshot se neukládá
   bool inHeroShop = false;          // otevřený obchod Hrdinové
   bool inBaseScreen = false;        // otevřená obrazovka Tvoje základna
+  bool inBuildingsShop = false;     // otevřený obchod Budovy
 };
 
 bool saveIfAllowed(App& app)
@@ -176,6 +178,23 @@ void updateAndDraw(App& app)
   }
 
   gui::drawBackground();
+
+  if (app.inBuildingsShop)
+  {
+    switch (drawBuildingsShop(app.state))
+    {
+      case BuildingsShopResult::Purchased:
+        saveIfAllowed(app);  // koupené se hned uloží
+        break;
+      case BuildingsShopResult::Back:
+        app.inBuildingsShop = false;
+        break;
+      case BuildingsShopResult::None:
+        break;
+    }
+    gui::endFrame();
+    return;
+  }
 
   if (app.inBaseScreen)
   {
@@ -228,8 +247,10 @@ void updateAndDraw(App& app)
       case MenuAction::Base:
         app.inBaseScreen = true;
         break;
-      case MenuAction::Upgrades:
       case MenuAction::Buildings:
+        app.inBuildingsShop = true;
+        break;
+      case MenuAction::Upgrades:
         // Zatím nic nedělají.
         break;
       case MenuAction::Exit:
@@ -295,18 +316,22 @@ void renderScreenshot(App& app, const char* path)
   UnloadRenderTexture(target);
 }
 
-void simulateGame(App& app, float seconds, bool autoSoldiers, bool autoMerge, bool autoRockets)
+void simulateGame(App& app, float seconds, bool autoSoldiers, bool autoMerge, bool autoRockets, bool autoEarners)
 {
   if (autoRockets)
     app.state.heroes["raketometnik"] = 1;  // jen v paměti, nic se neukládá
+  if (autoEarners)
+    app.state.buildings["vydelavarna"] = 1;
   app.game = std::make_unique<game::Game>(app.state);
   const float dt = 1.0f / 60.0f;
   for (float t = 0.0f; t < seconds && !app.game->isGameOver() && !app.game->isVictory(); t += dt)
   {
-    if (autoSoldiers || autoRockets)
+    if (autoSoldiers || autoRockets || autoEarners)
       for (int y = -1; y <= 1; ++y)
         for (int x = -1; x <= 1; ++x)
         {
+          if (autoEarners && app.game->isTileFree({x, y}))
+            app.game->tryBuyBuilding(game::BuildingType::Earner, {x, y});
           if (autoRockets && app.game->isTileFree({x, y}))
             app.game->tryBuyUnit(game::UnitType::Rocketeer, {x, y});
           if (autoSoldiers)
@@ -338,9 +363,9 @@ void simulateGame(App& app, float seconds, bool autoSoldiers, bool autoMerge, bo
         ++levels[unit->level];
     }
   std::printf("SIMULACE: cas=%.1f s, vlna=%d, zabito=%d, zlato=%d, zivoty=%d, vojaci uroven 1/2/3=%d/%d/%d, "
-              "raketometnici=%d, zombiku=%zu, konec=%s\n",
+              "raketometnici=%d, budovy=%zu, zombiku=%zu, konec=%s\n",
               g.getTime(), g.getWave(), g.getKills(), g.getGold(), g.getBaseHp(), levels[1], levels[2], levels[3],
-              rockets, g.getZombieCount(), g.isGameOver() ? "prohra" : (g.isVictory() ? "vyhra" : "ne"));
+              rockets, g.getBuildingCount(), g.getZombieCount(), g.isGameOver() ? "prohra" : (g.isVictory() ? "vyhra" : "ne"));
   std::fflush(stdout);
 }
 } // namespace
@@ -352,8 +377,11 @@ int main(int argc, char** argv)
   bool autoSoldiers = false;
   bool autoMerge = false;
   bool autoRockets = false;
+  bool autoEarners = false;
   bool openShop = false;
   bool openBaseScreen = false;
+  bool openBuildingsShop = false;
+  int houseLevelForTest = 0;
   int extraTilesForTest = 0;
   for (int i = 1; i < argc; ++i)
   {
@@ -368,10 +396,16 @@ int main(int argc, char** argv)
       autoMerge = true;
     else if (arg == "--auto-rockets")
       autoRockets = true;
+    else if (arg == "--auto-earners")
+      autoEarners = true;
     else if (arg == "--shop")
       openShop = true;
     else if (arg == "--base")
       openBaseScreen = true;
+    else if (arg == "--buildings")
+      openBuildingsShop = true;
+    else if (arg == "--house-level" && i + 1 < argc)
+      houseLevelForTest = std::atoi(argv[++i]);
     else if (arg == "--extra-tiles" && i + 1 < argc)
       extraTilesForTest = std::atoi(argv[++i]);
   }
@@ -391,11 +425,14 @@ int main(int argc, char** argv)
     app.allowSave = false;
     app.inHeroShop = openShop;
     app.inBaseScreen = openBaseScreen;
+    app.inBuildingsShop = openBuildingsShop;
+    if (houseLevelForTest > 0)
+      app.state.upgrades[game::HOUSE_UPGRADE_KEY] = houseLevelForTest;  // jen v paměti
     // Pro test rozšíření: přidá políčka doprava od základny (jen v paměti).
     for (int i = 0; i < extraTilesForTest; ++i)
       app.state.extraTiles[std::to_string(2 + i / 3) + "," + std::to_string(i % 3 - 1)] = 1;
     if (playSeconds >= 0.0f)
-      simulateGame(app, playSeconds, autoSoldiers, autoMerge, autoRockets);
+      simulateGame(app, playSeconds, autoSoldiers, autoMerge, autoRockets, autoEarners);
     renderScreenshot(app, screenshotPath);
     app.running = false;
   }

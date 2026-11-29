@@ -30,8 +30,10 @@ Když nic vybrané nemáš, hrdiny můžeš myší přetahovat; když jednoho pu
 
 | Hrdina | Cena ve hře | Zranění | Střílí | Dosah | Odemčení |
 |---|---|---|---|---|---|
-| Voják 1. / 2. / 3. úrovně (3 životy) | 3 zlaťáky | 1 / 1,9 / 1,9 | každé 2 s | 3 políčka | od začátku |
+| Voják 1. / 2. / 3. úrovně (3 / 5 / 8 životů) | 3 zlaťáky | 1 / 1,9 / 2,8 | každé 2 s | 3 políčka | od začátku |
 | Raketometník (2 životy) | 10 zlaťáků | 5 | každé 4 s | 2 políčka | menu Hrdinové za 50 výdělků |
+
+**Budovy** v menu: vylepšení domečku (za 30 výdělků: 10 životů, 2 zlaťáky každých 5 s místo 5 životů a 1 zlaťáku každé 3 s) a odemčení budov. Základní vydělávárna se odemyká za 100 výdělků; ve hře je pak v liště nad hrdiny (klávesa Q), staví se stejně jako hrdinové, jen nejde přesouvat ani spojovat. Stojí 15 zlaťáků, má 3 životy a každých 5 s vydělá 1 zlaťák. Zombíci na budovy útočí; po najetí myší na budovu i na domeček se ukážou všechny vlastnosti.
 
 Hrdinové střílí jen na svůj dosah do všech stran (i šikmo); dosah se ukáže, když najedeš myší na políčko. Nad každým hrdinou je vidět, kolik má životů z kolika.
 Zombík má 5 životů, bouchá každé 2 s a ubírá 1 život.
@@ -52,6 +54,7 @@ Pravidla (ceny, životy, rychlosti, hrdinové) jsou na začátku `src/game.h`.
 - `src/game_draw.cpp`: kreslení hry a ovládání myší
 - `src/hero_shop.h`, `src/hero_shop.cpp`: obchod Hrdinové v menu
 - `src/base_screen.h`, `src/base_screen.cpp`: Tvoje základna (rozšíření plochy)
+- `src/buildings_shop.h`, `src/buildings_shop.cpp`: obchod Budovy (vylepšení domečku, odemčení budov)
 - `src/base_area.cpp`: plocha na stavění (8 políček + koupená)
 - `src/gui.h`, `src/gui.cpp`: vzhled (panely, tlačítka, fonty)
 - `src/game_state.h`: celý stav hry, který se ukládá
@@ -72,5 +75,5 @@ do jedné z map (např. `upgrades["tezba"] = 3`), nebo jako nové pole, které s
 
 `hra-staveni-zakladny.exe --screenshot hra.png --play 60 --auto-soldiers --auto-merge` navíc spustí hru,
 odsimuluje 60 sekund (s `--auto-soldiers` kupuje vojáky, kdykoli je na ně zlato, s `--auto-merge` spojuje
-vojáky, když jsou políčka plná, s `--auto-rockets` kupuje raketometníky), vypíše výsledek a vykreslí poslední snímek.
+vojáky, když jsou políčka plná, s `--auto-rockets` kupuje raketometníky, s `--auto-earners` vydělávárny), vypíše výsledek a vykreslí poslední snímek.
 `--shop` / `--base` místo menu vykreslí obchod Hrdinové / Tvoje základna, `--extra-tiles N` přidá (jen v paměti) N políček navíc.

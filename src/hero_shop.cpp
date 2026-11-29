@@ -124,8 +124,8 @@ HeroShopResult drawHeroShop(GameState& state)
     drawShadowText(gui::boldFont(), info.name, {textX, textY}, gui::BOLD_FONT_SIZE, gui::color::title);
     textY += 28;
     textY += drawWrapped(info.description, {textX, textY}, textWidth, gui::color::text);
-    const std::string stats = "Ve hře stojí " + std::to_string(info.cost) + " zlaťáků  ·  " + std::to_string(info.hp) +
-                              " " + livesWord(info.hp) + "  ·  zranění " +
+    const std::string stats = "Ve hře stojí " + std::to_string(info.cost) + " zlaťáků  ·  " + std::to_string(info.hp[0]) +
+                              " " + livesWord(info.hp[0]) + "  ·  zranění " +
                               TextFormat("%g", static_cast<double>(info.damage[0])) + "  ·  střílí každé " +
                               std::to_string(static_cast<int>(info.attackInterval)) + " s  ·  dosah " +
                               std::to_string(info.range);

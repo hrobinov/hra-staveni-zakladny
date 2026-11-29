@@ -17,10 +17,12 @@ float distance(Vector2 a, Vector2 b)
   return std::hypot(a.x - b.x, a.y - b.y);
 }
 
-// Spojení dvou jednotek: životy se zprůměrují (půlka se zaokrouhlí nahoru), nic se neléčí.
-int averageHp(int a, int b)
+// Spojení dvou jednotek o úroveň výš: zprůměruje se, jak moc jsou zdravé (poměr
+// životů k maximu), a to se přepočítá na maximum nové úrovně. Nic se neléčí.
+int mergedHp(int hpA, int hpB, int oldMax, int newMax)
 {
-  return (a + b + 1) / 2;
+  const float health = (static_cast<float>(hpA) + static_cast<float>(hpB)) / (2.0f * oldMax);
+  return std::clamp(static_cast<int>(std::lround(health * newMax)), 1, newMax);
 }
 
 // Posune `from` směrem k `to` nejvýš o `step`. Vrací true, když dorazil.
@@ -47,6 +49,12 @@ Game::Game(GameState& persistent)
   , bounds(getAreaBounds(persistent))
 {
   ++this->persistent.gamesStarted;
+  this->houseLevel = game::houseLevel(persistent);
+  const HouseLevel& house = houseStats(this->houseLevel);
+  this->goldInterval = house.interval;
+  this->goldPerTick = house.gold;
+  this->baseMaxHp = house.hp;
+  this->baseHp = house.hp;
 }
 
 // ---------- Stavění, přesouvání, spojování ----------
@@ -71,12 +79,69 @@ Soldier* Game::findSoldier(Tile tile)
 
 bool Game::isTileFree(Tile tile) const
 {
-  return this->soldierAt(tile) == nullptr;
+  return this->soldierAt(tile) == nullptr && this->buildingAt(tile) == nullptr;
+}
+
+const Building* Game::buildingAt(Tile tile) const
+{
+  for (const Building& building : this->buildings)
+    if (building.tile == tile && building.hp > 0)
+      return &building;
+  return nullptr;
+}
+
+Building* Game::findBuilding(Tile tile)
+{
+  return const_cast<Building*>(static_cast<const Game*>(this)->buildingAt(tile));
+}
+
+bool Game::canBuyBuilding(BuildingType type, Tile tile) const
+{
+  return this->isBuildingUnlocked(type) && this->isBuildTile(tile) && this->isTileFree(tile);
+}
+
+bool Game::tryBuyBuilding(BuildingType type, Tile tile)
+{
+  const BuildingInfo& info = buildingInfo(type);
+  if (!this->canBuyBuilding(type, tile) || this->gold < info.cost)
+    return false;
+  this->gold -= info.cost;
+  Building building;
+  building.type = type;
+  building.tile = tile;
+  building.hp = info.hp;
+  building.timer = info.interval;
+  building.popIn = 1.0f;
+  this->buildings.push_back(building);
+  this->burst(tileCenter(tile), 12, Color{150, 120, 80, 255}, 1.6f, 0.06f, 0.45f);
+  return true;
+}
+
+void Game::updateBuildings(float dt)
+{
+  for (Building& building : this->buildings)
+  {
+    building.hitFlash = std::max(0.0f, building.hitFlash - dt);
+    building.popIn = std::max(0.0f, building.popIn - dt * 3.0f);
+    const BuildingInfo& info = buildingInfo(building.type);
+    building.timer -= dt;
+    while (building.timer <= 0.0f)
+    {
+      building.timer += info.interval;
+      this->gold += info.goldPerTick;
+      CoinPopup popup;
+      popup.position = {building.tile.x - 0.15f, building.tile.y - 0.55f};
+      popup.amount = info.goldPerTick;
+      this->coinPopups.push_back(popup);
+    }
+  }
 }
 
 BuyResult Game::canBuy(UnitType type, Tile tile) const
 {
   if (!isBuildTile(tile) || !this->isUnlocked(type))
+    return BuyResult::None;
+  if (this->buildingAt(tile))
     return BuyResult::None;
   const Soldier* existing = this->soldierAt(tile);
   if (!existing)
@@ -97,8 +162,8 @@ bool Game::tryBuyUnit(UnitType type, Tile tile)
   if (result == BuyResult::Merge)
   {
     Soldier* existing = this->findSoldier(tile);
+    existing->hp = mergedHp(existing->hp, unitMaxHp(type, 1), unitMaxHp(type, 1), unitMaxHp(type, 2));  // nový je zdravý
     existing->level = 2;
-    existing->hp = averageHp(existing->hp, unitInfo(type).hp); // nový přijde s plnými životy
     existing->popIn = 1.0f;
     this->burst(tileCenter(tile), 18, Color{255, 220, 110, 255}, 2.5f, 0.06f, 0.6f);
     return true;
@@ -106,7 +171,7 @@ bool Game::tryBuyUnit(UnitType type, Tile tile)
 
   Soldier soldier;
   soldier.type = type;
-  soldier.hp = unitInfo(type).hp;
+  soldier.hp = unitMaxHp(type, 1);
   soldier.tile = tile;
   soldier.popIn = 1.0f;
   // Na začátku míří od domečku ven.
@@ -142,8 +207,9 @@ MoveResult Game::moveSoldier(Tile from, Tile to)
     return MoveResult::None;
 
   Soldier* target = this->findSoldier(to);
+  target->hp = mergedHp(target->hp, moving->hp, unitMaxHp(target->type, target->level),
+                        unitMaxHp(target->type, target->level + 1));
   ++target->level;
-  target->hp = averageHp(target->hp, moving->hp);
   target->popIn = 1.0f;
   moving->hp = 0; // zmizí při dalším úklidu
   std::erase_if(this->soldiers, [](const Soldier& soldier) { return soldier.hp <= 0; });
@@ -170,11 +236,13 @@ void Game::update(float dt)
 
   // Zlato.
   this->goldTimer += dt;
-  while (this->goldTimer >= GOLD_INTERVAL)
+  while (this->goldTimer >= this->goldInterval)
   {
-    this->goldTimer -= GOLD_INTERVAL;
-    ++this->gold;
-    this->coinPopups.push_back({});
+    this->goldTimer -= this->goldInterval;
+    this->gold += this->goldPerTick;
+    CoinPopup popup;
+    popup.amount = this->goldPerTick;
+    this->coinPopups.push_back(popup);
   }
   for (CoinPopup& popup : this->coinPopups)
     popup.age += dt;
@@ -223,12 +291,14 @@ void Game::update(float dt)
   }
 
   this->updateSoldiers(dt);
+  this->updateBuildings(dt);
   this->updateBullets(dt);
   this->updateZombies(dt);
   this->updateParticles(dt);
 
   std::erase_if(this->zombies, [](const Zombie& zombie) { return zombie.hp <= 0; });
   std::erase_if(this->soldiers, [](const Soldier& soldier) { return soldier.hp <= 0; });
+  std::erase_if(this->buildings, [](const Building& building) { return building.hp <= 0; });
 
   if (this->baseHp <= 0)
   {
@@ -403,8 +473,9 @@ void Game::updateZombies(float dt)
     zombie.attackAnim = std::max(0.0f, zombie.attackAnim - dt);
     zombie.riseAnim = std::max(0.0f, zombie.riseAnim - dt * 1.5f);
 
-    // Cíl: nejbližší voják, nebo domeček.
+    // Cíl: nejbližší hrdina, budova, nebo domeček.
     Soldier* targetSoldier = nullptr;
+    Building* targetBuilding = nullptr;
     Vector2 targetPosition = {0, 0};
     float targetDistance = distance(zombie.position, targetPosition);
     float reach = BASE_REACH;
@@ -420,6 +491,21 @@ void Game::updateZombies(float dt)
         targetPosition = position;
         targetSoldier = &soldier;
         reach = SOLDIER_REACH;
+      }
+    }
+    for (Building& building : this->buildings)
+    {
+      if (building.hp <= 0)
+        continue;
+      const Vector2 position = tileCenter(building.tile);
+      const float d = distance(zombie.position, position);
+      if (d < targetDistance)
+      {
+        targetDistance = d;
+        targetPosition = position;
+        targetSoldier = nullptr;
+        targetBuilding = &building;
+        reach = BUILDING_REACH;
       }
     }
 
@@ -450,6 +536,14 @@ void Game::updateZombies(float dt)
       this->burst(impact, 6, Color{150, 20, 20, 255}, 1.4f, 0.045f, 0.35f);
       if (targetSoldier->hp <= 0)
         this->burst(tileCenter(targetSoldier->tile), 14, Color{80, 100, 50, 255}, 2.0f, 0.06f, 0.6f);
+    }
+    else if (targetBuilding)
+    {
+      targetBuilding->hp -= ZOMBIE_DAMAGE;
+      targetBuilding->hitFlash = 0.2f;
+      this->burst(impact, 8, Color{140, 95, 50, 255}, 1.6f, 0.05f, 0.45f);
+      if (targetBuilding->hp <= 0)
+        this->burst(tileCenter(targetBuilding->tile), 24, Color{120, 80, 40, 255}, 2.4f, 0.08f, 0.8f);
     }
     else
     {
