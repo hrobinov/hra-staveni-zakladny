@@ -1,10 +1,14 @@
 #include <raylib.h>
 
 #include <algorithm>
+#include <chrono>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <filesystem>
 #include <string>
+#include <vector>
 
 #include "game.h"
 #include "game_state.h"
@@ -13,11 +17,12 @@
 #include "base_screen.h"
 #include "buildings_shop.h"
 #include "save.h"
+#include "start_screens.h"
 
 namespace
 {
 const char* const GAME_TITLE = "Stavění základny";
-const char* const GAME_VERSION = "verze 0.5.0";
+const char* const GAME_VERSION = "verze 0.6.0";
 
 const float MENU_WIDTH = 380.0f;
 const float BUTTON_HEIGHT = 44.0f;
@@ -59,7 +64,8 @@ MenuAction drawMainMenu(const GameState& state, const std::string& savedAt)
   y += titleHeight + 28;
 
   const Rectangle panel = {(screenWidth - MENU_WIDTH) * 0.5f, y, MENU_WIDTH, panelHeight};
-  const Rectangle inner = gui::drawPanel(panel, "Hlavní menu");
+  const std::string panelTitle = "Hra: " + (state.name.empty() ? std::string("bez jména") : state.name);
+  const Rectangle inner = gui::drawPanel(panel, panelTitle.c_str());
 
   const float x = inner.x + INNER_PADDING;
   const float width = inner.width - 2 * INNER_PADDING;
@@ -126,7 +132,7 @@ SaveFailedChoice drawSaveFailedDialog()
   float y = inner.y + INNER_PADDING;
   DrawTextEx(gui::regularFont(), "Hru se nepodařilo uložit.", {x, y}, gui::REGULAR_FONT_SIZE, 0.0f, gui::color::text);
   y += 22;
-  DrawTextEx(gui::regularFont(), "Chceš přesto ukončit hru bez uložení?", {x, y}, gui::REGULAR_FONT_SIZE, 0.0f,
+  DrawTextEx(gui::regularFont(), "Chceš přesto odejít bez uložení?", {x, y}, gui::REGULAR_FONT_SIZE, 0.0f,
              gui::color::text);
   y += 22 + 16;
 
@@ -134,12 +140,26 @@ SaveFailedChoice drawSaveFailedDialog()
   SaveFailedChoice choice = SaveFailedChoice::None;
   if (gui::button({x, y, buttonWidth, BUTTON_HEIGHT}, "Zpět"))
     choice = SaveFailedChoice::Back;
-  if (gui::button({x + buttonWidth + BUTTON_GAP, y, buttonWidth, BUTTON_HEIGHT}, "Ukončit", gui::ButtonStyle::Danger))
+  if (gui::button({x + buttonWidth + BUTTON_GAP, y, buttonWidth, BUTTON_HEIGHT}, "Odejít", gui::ButtonStyle::Danger))
     choice = SaveFailedChoice::QuitWithoutSaving;
   return choice;
 }
+enum class AppScreen
+{
+  Start,    // Vytvořit hru / Načíst hru / Konec
+  NewGame,  // zadání jména
+  Load,     // seznam uložených her
+  Menu,     // hlavní menu otevřené hry (a obchody, hra…)
+};
+
 struct App
 {
+  AppScreen screen = AppScreen::Start;
+  std::filesystem::path savePath;   // soubor otevřené hry (prázdné = žádná otevřená)
+  std::string newGameName;
+  std::vector<SaveSlot> slots;      // seznam v Načíst hru
+  LoadScreenState loadUi;
+  int confirmDelete = -1;           // index hry, u které se ptáme na smazání
   GameState state;
   std::string savedAt;
   bool running = true;
@@ -153,7 +173,143 @@ struct App
 
 bool saveIfAllowed(App& app)
 {
-  return app.allowSave && saveGame(app.state, app.savedAt);
+  if (!app.allowSave || app.savePath.empty())
+    return false;
+  app.state.lastPlayed = currentUnixTime();
+  return saveGame(app.savePath, app.state, app.savedAt);
+}
+
+void openSlot(App& app, const std::filesystem::path& path)
+{
+  GameState loaded;
+  std::string savedAt;
+  if (!loadGame(path, loaded, savedAt))
+    return;
+  app.state = std::move(loaded);
+  app.savedAt = savedAt;
+  app.savePath = path;
+  saveIfAllowed(app);  // posune hru v seznamu nahoru
+  app.screen = AppScreen::Menu;
+}
+
+void createSlot(App& app, std::string name)
+{
+  app.savePath = newSavePath();
+  if (name.empty())
+    name = app.savePath.stem().string() == "hra-1" ? "Moje základna" : "Hra " + app.savePath.stem().string().substr(4);
+  app.state = GameState{};
+  app.state.name = name;
+  app.savedAt.clear();
+  saveIfAllowed(app);
+  app.screen = AppScreen::Menu;
+}
+
+// Zavře otevřenou hru a vrátí se na úvodní obrazovku.
+void closeSlot(App& app)
+{
+  app.game.reset();
+  app.inHeroShop = app.inBaseScreen = app.inBuildingsShop = false;
+  app.saveFailed = false;
+  app.savePath.clear();
+  app.state = GameState{};
+  app.savedAt.clear();
+  app.screen = AppScreen::Start;
+}
+
+void refreshSlots(App& app)
+{
+  app.slots = listSaves();
+  app.loadUi = {};
+}
+
+void drawVersion()
+{
+  const Vector2 versionSize = MeasureTextEx(gui::regularFont(), GAME_VERSION, gui::REGULAR_FONT_SIZE, 0.0f);
+  DrawTextEx(gui::regularFont(), GAME_VERSION,
+             {GetScreenWidth() - versionSize.x - 12, GetScreenHeight() - versionSize.y - 8}, gui::REGULAR_FONT_SIZE,
+             0.0f, gui::color::textDim);
+}
+
+// Úvodní obrazovky před hlavním menu. Vrací true, když se nějaká kreslila.
+bool updateStartScreens(App& app)
+{
+  switch (app.screen)
+  {
+    case AppScreen::Start:
+      switch (drawStartScreen())
+      {
+        case StartAction::NewGame:
+          app.newGameName.clear();
+          app.screen = AppScreen::NewGame;
+          break;
+        case StartAction::LoadGame:
+          refreshSlots(app);
+          app.screen = AppScreen::Load;
+          break;
+        case StartAction::Quit:
+          app.running = false;
+          break;
+        case StartAction::None:
+          break;
+      }
+      return true;
+
+    case AppScreen::NewGame:
+      switch (drawNewGameScreen(app.newGameName))
+      {
+        case NewGameResult::Create:
+          createSlot(app, app.newGameName);
+          break;
+        case NewGameResult::Back:
+          app.screen = AppScreen::Start;
+          break;
+        case NewGameResult::None:
+          break;
+      }
+      return true;
+
+    case AppScreen::Load:
+    {
+      app.loadUi.inputEnabled = app.confirmDelete < 0;
+      const LoadAction action = drawLoadScreen(app.slots, app.loadUi);
+      if (app.confirmDelete >= 0)
+      {
+        switch (drawConfirmDelete(app.slots[app.confirmDelete].name))
+        {
+          case ConfirmResult::Yes:
+            deleteSave(app.slots[app.confirmDelete].path);
+            app.confirmDelete = -1;
+            refreshSlots(app);
+            break;
+          case ConfirmResult::No:
+            app.confirmDelete = -1;
+            break;
+          case ConfirmResult::None:
+            break;
+        }
+        return true;
+      }
+      switch (action)
+      {
+        case LoadAction::Load:
+          openSlot(app, app.slots[app.loadUi.index].path);
+          break;
+        case LoadAction::Delete:
+          app.confirmDelete = app.loadUi.index;
+          break;
+        case LoadAction::Back:
+          app.screen = AppScreen::Start;
+          break;
+        case LoadAction::None:
+          break;
+      }
+      return true;
+    }
+
+    case AppScreen::Menu:
+      return false;
+  }
+  return false;
 }
 
 // Jeden snímek: vykreslí obrazovku a zpracuje kliknutí.
@@ -178,6 +334,13 @@ void updateAndDraw(App& app)
   }
 
   gui::drawBackground();
+
+  if (updateStartScreens(app))
+  {
+    drawVersion();
+    gui::endFrame();
+    return;
+  }
 
   if (app.inBuildingsShop)
   {
@@ -254,8 +417,9 @@ void updateAndDraw(App& app)
         // Zatím nic nedělají.
         break;
       case MenuAction::Exit:
-        if (saveGame(app.state, app.savedAt))
-          app.running = false;
+        // Uložit a zpátky na úvodní obrazovku (Vytvořit hru / Načíst hru / Konec).
+        if (!app.allowSave || saveIfAllowed(app))
+          closeSlot(app);
         else
           app.saveFailed = true;
         break;
@@ -271,18 +435,14 @@ void updateAndDraw(App& app)
         app.saveFailed = false;
         break;
       case SaveFailedChoice::QuitWithoutSaving:
-        app.running = false;
+        closeSlot(app);
         break;
       case SaveFailedChoice::None:
         break;
     }
   }
 
-  const Vector2 versionSize = MeasureTextEx(gui::regularFont(), GAME_VERSION, gui::REGULAR_FONT_SIZE, 0.0f);
-  DrawTextEx(gui::regularFont(), GAME_VERSION,
-             {GetScreenWidth() - versionSize.x - 12, GetScreenHeight() - versionSize.y - 8},
-             gui::REGULAR_FONT_SIZE, 0.0f, gui::color::textDim);
-
+  drawVersion();
   gui::endFrame();
 }
 
@@ -368,6 +528,41 @@ void simulateGame(App& app, float seconds, bool autoSoldiers, bool autoMerge, bo
               rockets, g.getBuildingCount(), g.getZombieCount(), g.isGameOver() ? "prohra" : (g.isVictory() ? "vyhra" : "ne"));
   std::fflush(stdout);
 }
+// Vývojářský test ukládání (spouštět s HRA_SAVES_DIR = testovací složka):
+// vytvoří dvě hry, jednu otevře, jednu smaže a vypíše, co v seznamu zbylo.
+int runSaveSelfTest()
+{
+  App app;
+  auto printSlots = [](const char* label) {
+    std::printf("%s:", label);
+    for (const SaveSlot& slot : listSaves())
+      std::printf(" [%s | výdělky %lld | %s]", slot.name.c_str(), static_cast<long long>(slot.totalEarnings),
+                  slot.path.filename().string().c_str());
+    std::printf("\n");
+  };
+
+  createSlot(app, "První hra");
+  app.state.totalEarnings = 42;
+  saveIfAllowed(app);
+  closeSlot(app);
+  std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+  createSlot(app, "Druhá hra s dlouhým");
+  closeSlot(app);
+  printSlots("po vytvoření (nejnovější nahoře)");
+
+  std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+  refreshSlots(app);
+  openSlot(app, app.slots.back().path);  // otevře starší hru, ta má skočit nahoru
+  std::printf("otevřená: %s, výdělky %lld\n", app.state.name.c_str(), static_cast<long long>(app.state.totalEarnings));
+  closeSlot(app);
+  printSlots("po otevření první hry");
+
+  refreshSlots(app);
+  deleteSave(app.slots.back().path);
+  printSlots("po smazání spodní hry");
+  std::fflush(stdout);
+  return 0;
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -381,8 +576,13 @@ int main(int argc, char** argv)
   bool openShop = false;
   bool openBaseScreen = false;
   bool openBuildingsShop = false;
+  std::string openScreen;  // --start / --new-game / --load-list
   int houseLevelForTest = 0;
   int extraTilesForTest = 0;
+  for (int i = 1; i < argc; ++i)
+    if (std::string(argv[i]) == "--selftest-saves")
+      return runSaveSelfTest();
+
   for (int i = 1; i < argc; ++i)
   {
     const std::string arg = argv[i];
@@ -404,6 +604,8 @@ int main(int argc, char** argv)
       openBaseScreen = true;
     else if (arg == "--buildings")
       openBuildingsShop = true;
+    else if (arg == "--start" || arg == "--new-game" || arg == "--load-list" || arg == "--confirm-delete")
+      openScreen = arg;
     else if (arg == "--house-level" && i + 1 < argc)
       houseLevelForTest = std::atoi(argv[++i]);
     else if (arg == "--extra-tiles" && i + 1 < argc)
@@ -418,11 +620,27 @@ int main(int argc, char** argv)
   gui::loadFonts();
 
   App app;
-  loadGame(app.state, app.savedAt);
 
   if (screenshotPath)
   {
+    // Vývojářský snímek: hlavní menu nové (neuložené) hry, nebo zvolená úvodní obrazovka.
     app.allowSave = false;
+    app.state.name = "Test";
+    app.screen = AppScreen::Menu;
+    if (openScreen == "--start")
+      app.screen = AppScreen::Start;
+    else if (openScreen == "--new-game")
+    {
+      app.screen = AppScreen::NewGame;
+      app.newGameName = "Moje první hra";
+    }
+    else if (openScreen == "--load-list" || openScreen == "--confirm-delete")
+    {
+      refreshSlots(app);
+      app.screen = AppScreen::Load;
+      if (openScreen == "--confirm-delete" && !app.slots.empty())
+        app.confirmDelete = 0;
+    }
     app.inHeroShop = openShop;
     app.inBaseScreen = openBaseScreen;
     app.inBuildingsShop = openBuildingsShop;
@@ -439,10 +657,10 @@ int main(int argc, char** argv)
 
   while (app.running)
   {
-    // Zavření okna křížkem nebo Alt+F4: taky uložit.
+    // Zavření okna křížkem nebo Alt+F4: otevřenou hru taky uložit.
     if (WindowShouldClose())
     {
-      saveGame(app.state, app.savedAt);
+      saveIfAllowed(app);
       break;
     }
 

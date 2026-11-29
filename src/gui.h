@@ -54,6 +54,9 @@ void drawSeparator(float x, float y, float width);
 // Vrací true, když bylo tlačítko kliknuto.
 bool button(Rectangle bounds, const char* label, ButtonStyle style = ButtonStyle::Normal);
 
+// Vlastní klikací prvek: ukáže kurzor ručičky jako u tlačítka.
+void markHovered();
+
 // Vypne reakci tlačítek na myš (např. pod otevřeným dialogem).
 void setInputEnabled(bool enabled);
 

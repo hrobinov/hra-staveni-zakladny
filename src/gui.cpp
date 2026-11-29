@@ -205,6 +205,11 @@ bool button(Rectangle bounds, const char* label, ButtonStyle style)
   return hover && IsMouseButtonReleased(MOUSE_BUTTON_LEFT);
 }
 
+void markHovered()
+{
+  g_hoveringButton = true;
+}
+
 void setInputEnabled(bool enabled)
 {
   g_inputEnabled = enabled;

@@ -10,8 +10,9 @@ klikni na „Další informace“ a pak „Přesto spustit“. Hra není podepsa
 certifikátem, proto to Windows hlásí.
 
 Ukládání:
-Hra si ukládá tvůj postup (výdělky, koupené hrdiny, budovy, políčka…)
-do složky %APPDATA%\HraStaveniZakladny. Každý hráč na každém počítači
+Na úvodní obrazovce si vytvoříš hru (s vlastním jménem) nebo načteš uloženou.
+Každá hra si ukládá svůj postup (výdělky, koupené hrdiny, budovy, políčka…)
+do složky %APPDATA%\HraStaveniZakladny\saves. Každý hráč na každém počítači
 má svůj vlastní postup a začíná od začátku. Když stáhneš novou verzi,
 tvůj postup zůstane.
 

@@ -24,6 +24,9 @@ Při prvním sestavení CMake stáhne raylib 5.5 (ověřuje se kontrolním souč
 
 ## Jak se hraje
 
+Po spuštění je úvodní obrazovka: **Vytvořit hru** (zadáš jméno, nejvýš 20 znaků), **Načíst hru** (seznam uložených her, naposledy hraná nahoře; popelnice vpravo hru po potvrzení smaže) a **Konec**. Každá hra má svůj postup. Konec v hlavním menu hru uloží a vrátí tě na úvodní obrazovku.
+
+
 Po **Začít hru** je uprostřed dřevěný domeček (základna, 5 životů) a kolem něj 8 políček na stavění.
 Na začátku máš 3 zlaťáky a každé 3 sekundy přibude další.
 
@@ -66,7 +69,7 @@ Pravidla (ceny, životy, rychlosti, hrdinové) jsou na začátku `src/game.h`.
 
 ## Ukládání
 
-Tlačítko **Konec** uloží celý stav hry (vylepšení, budovy, hrdinové, suroviny...)
+Každá hra se ukládá do vlastního souboru v `%APPDATA%\HraStaveniZakladny\saves\`. Tlačítko **Konec** v hlavním menu uloží celý stav hry (vylepšení, budovy, hrdinové, suroviny...)
 do `%APPDATA%\HraStaveniZakladny\save.txt` a hru zavře. Uloží se i při zavření okna křížkem.
 Při dalším spuštění se stav automaticky načte.
 

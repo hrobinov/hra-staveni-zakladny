@@ -32,6 +32,7 @@ add_executable(hra-staveni-zakladny
   src/base_screen.cpp
   src/buildings_shop.cpp
   src/save.cpp
+  src/start_screens.cpp
 )
 target_link_libraries(hra-staveni-zakladny PRIVATE raylib)
 

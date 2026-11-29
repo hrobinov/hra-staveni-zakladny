@@ -11,7 +11,9 @@
 // serialize() a bude se samo ukládat i načítat.
 struct GameState
 {
-  std::map<std::string, int64_t> upgrades;   // dlouhodobá vylepšení, např. upgrades["tezba"] = 3
+  std::string name;          // jméno hry (zadané při Vytvořit hru)
+  int64_t lastPlayed = 0;    // kdy se naposledy hrálo (sekundy od roku 1970), řadí seznam v Načíst hru
+  std::map<std::string, int64_t> upgrades;  // dlouhodobá vylepšení, např. upgrades["tezba"] = 3
   std::map<std::string, int64_t> buildings;  // odemčené / postavené budovy
   std::map<std::string, int64_t> heroes;     // hrdinové a jejich úrovně
   std::map<std::string, int64_t> resources;  // suroviny
@@ -22,6 +24,8 @@ struct GameState
   template <class Archive>
   void serialize(Archive& archive)
   {
+    archive.field("name", this->name);
+    archive.field("lastPlayed", this->lastPlayed);
     archive.field("totalEarnings", this->totalEarnings);
     archive.field("upgrades", this->upgrades);
     archive.field("buildings", this->buildings);
