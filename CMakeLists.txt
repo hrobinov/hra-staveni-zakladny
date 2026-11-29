@@ -19,7 +19,12 @@ FetchContent_MakeAvailable(raylib)
 # ---------- Hra ----------
 add_executable(hra-staveni-zakladny
   src/main.cpp
+  src/base_area.cpp
+  src/game.cpp
+  src/game_draw.cpp
   src/gui.cpp
+  src/hero_shop.cpp
+  src/base_screen.cpp
   src/save.cpp
 )
 target_link_libraries(hra-staveni-zakladny PRIVATE raylib)

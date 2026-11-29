@@ -17,7 +17,7 @@ bool g_inputEnabled = true;
 const char* const FONT_CHARACTERS =
   " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`"
   "abcdefghijklmnopqrstuvwxyz{|}~"
-  "áčďéěíňóřšťúůýžÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ–„“…°";
+  "áčďéěíňóřšťúůýžÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ–„“…°·×→";
 
 Font loadFont(const char* path, float size)
 {

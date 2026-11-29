@@ -15,15 +15,19 @@ struct GameState
   std::map<std::string, int64_t> buildings;  // odemčené / postavené budovy
   std::map<std::string, int64_t> heroes;     // hrdinové a jejich úrovně
   std::map<std::string, int64_t> resources;  // suroviny
+  std::map<std::string, int64_t> extraTiles; // koupená políčka na stavění navíc, klíč "x,y"
   int64_t gamesStarted = 0;
+  int64_t totalEarnings = 0;  // celkové výdělky: penízek za každého zabitého zombíka
 
   template <class Archive>
   void serialize(Archive& archive)
   {
+    archive.field("totalEarnings", this->totalEarnings);
     archive.field("upgrades", this->upgrades);
     archive.field("buildings", this->buildings);
     archive.field("heroes", this->heroes);
     archive.field("resources", this->resources);
+    archive.field("extraTiles", this->extraTiles);
     archive.field("gamesStarted", this->gamesStarted);
   }
 };
