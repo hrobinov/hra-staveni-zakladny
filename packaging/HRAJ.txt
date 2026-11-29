@@ -1,0 +1,23 @@
+STAVĚNÍ ZÁKLADNY
+================
+
+Jak hrát:
+1. Rozbal celý zip do nějaké složky.
+2. Spusť StaveniZakladny.exe.
+
+Když Windows ukáže modré okno „Systém Windows ochránil váš počítač“,
+klikni na „Další informace“ a pak „Přesto spustit“. Hra není podepsaná
+certifikátem, proto to Windows hlásí.
+
+Ukládání:
+Hra si ukládá tvůj postup (výdělky, koupené hrdiny, budovy, políčka…)
+do složky %APPDATA%\HraStaveniZakladny. Každý hráč na každém počítači
+má svůj vlastní postup a začíná od začátku. Když stáhneš novou verzi,
+tvůj postup zůstane.
+
+Ovládání:
+- Klikni na hrdinu nebo budovu dole a pak na políčko, kam ji chceš postavit.
+- Hrdiny přetahuj myší, dva stejné spojíš, když jednoho dáš na druhého.
+- Mapa: táhni myší, W A S D nebo šipky, kolečko = přiblížit/oddálit,
+  mezerník = zpátky na střed.
+- Esc = pauza.

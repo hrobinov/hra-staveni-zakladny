@@ -4,6 +4,11 @@ project(hra_staveni_zakladny LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Knihovny Visual C++ přímo v exe, ať hra jde spustit i na počítači bez
+# nainstalovaného Visual C++ Redistributable (platí i pro raylib).
+set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 # ---------- raylib (stáhne se automaticky při prvním sestavení) ----------
 include(FetchContent)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)

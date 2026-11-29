@@ -1,0 +1,48 @@
+# Při každém pushnutí na master hru sestaví na Windows a vydá ji jako GitHub Release
+# se zipem ke stažení. Uložené hry (výdělky, vylepšení…) v něm nejsou: každý hráč má
+# svůj save ve své složce %APPDATA%\HraStaveniZakladny, takže začíná od nuly.
+
+name: Release
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sestavit
+        run: |
+          cmake -S . -B build -A x64
+          cmake --build build --config Release --parallel
+
+      - name: Zabalit
+        shell: pwsh
+        run: |
+          $dir = "dist/StaveniZakladny"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item build/Release/hra-staveni-zakladny.exe "$dir/StaveniZakladny.exe"
+          Copy-Item packaging/HRAJ.txt "$dir/HRAJ.txt"
+          Compress-Archive -Path $dir -DestinationPath dist/StaveniZakladny-windows.zip -Force
+
+      - name: Vydat
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $number = "${{ github.run_number }}"
+          $tag = "build-$number"
+          $message = git log -1 --pretty=%s
+          $notes = "Stáhni **StaveniZakladny-windows.zip**, rozbal ho a spusť **StaveniZakladny.exe**.`n`nPoslední změna: $message"
+          gh release create $tag dist/StaveniZakladny-windows.zip `
+            --title "Stavění základny – sestavení $number" `
+            --notes $notes `
+            --target "${{ github.sha }}" `
+            --latest

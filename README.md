@@ -2,6 +2,10 @@
 
 Desktopová hra o stavění základny v C++ s knihovnou [raylib](https://www.raylib.com/).
 
+## Stažení pro hráče
+
+Hotovou hru pro Windows najdeš na GitHubu v sekci **Releases** (soubor `StaveniZakladny-windows.zip`): rozbal ho a spusť `StaveniZakladny.exe`. Nic dalšího se instalovat nemusí. Nové sestavení se vydá samo při každém pushnutí na `master` (`.github/workflows/release.yml`). Uložený postup má každý hráč zvlášť ve své složce `%APPDATA%\HraStaveniZakladny`, takže začíná od nuly a nikomu se nepřepíše.
+
 ## Spuštění
 
 **VS Code:** otevři složku projektu a zmáčkni **F5**. Hra se sestaví a spustí s debuggerem.
