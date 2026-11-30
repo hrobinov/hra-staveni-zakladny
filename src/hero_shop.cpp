@@ -11,7 +11,7 @@
 namespace
 {
 const float PADDING = 14.0f;
-const float ROW_HEIGHT = 112.0f;
+const float ROW_HEIGHT = 128.0f;
 const float ROW_GAP = 10.0f;
 const float ICON_SIZE = 88.0f;
 const float BUTTON_HEIGHT = 44.0f;
@@ -127,7 +127,7 @@ HeroShopResult drawHeroShop(GameState& state)
     const std::string stats = "Ve hře stojí " + std::to_string(info.cost) + " zlaťáků  ·  " + std::to_string(info.hp[0]) +
                               " " + livesWord(info.hp[0]) + "  ·  zranění " +
                               TextFormat("%g", static_cast<double>(info.damage[0])) + "  ·  střílí každé " +
-                              std::to_string(static_cast<int>(info.attackInterval)) + " s  ·  dosah " +
+                              TextFormat("%g", static_cast<double>(info.attackInterval[0])) + " s  ·  dosah " +
                               std::to_string(info.range);
     DrawTextEx(gui::regularFont(), stats.c_str(), {textX, textY + 2}, gui::REGULAR_FONT_SIZE, 0.0f,
                gui::color::textDim);
@@ -135,7 +135,41 @@ HeroShopResult drawHeroShop(GameState& state)
     // Stav / koupit.
     const Rectangle button = {row.x + row.width - buttonWidth - 12, row.y + (ROW_HEIGHT - BUTTON_HEIGHT) / 2 - 8,
                               buttonWidth, BUTTON_HEIGHT};
-    if (unlocked)
+    const bool canBuildL2 = info.maxLevel >= 2;
+    if (unlocked && canBuildL2)
+    {
+      // Vylepšení: stavět rovnou 2. úroveň (ve hře za cenu dvou).
+      const bool owned = heroMaxBuildLevel(state, type) >= 2;
+      gui::drawTextCentered(gui::boldFont(), info.heroKey ? "Odemčeno" : "Od začátku",
+                            {button.x + button.width / 2, row.y + 18}, gui::BOLD_FONT_SIZE, GREEN_TEXT);
+      DrawTextEx(gui::regularFont(),
+                 TextFormat("Rovnou 2. úroveň: ve hře za %d zlaťáků (vybereš pravým tlačítkem v liště)",
+                            unitBuildCost(type, 2)),
+                 {textX, textY + 22}, gui::REGULAR_FONT_SIZE, 0.0f, owned ? GREEN_TEXT : gui::color::textDim);
+      const Rectangle upgrade = {button.x, row.y + 38, button.width, BUTTON_HEIGHT};
+      if (owned)
+        gui::drawTextCentered(gui::regularFont(), "staví i 2. úroveň",
+                              {upgrade.x + upgrade.width / 2, upgrade.y + upgrade.height / 2},
+                              gui::REGULAR_FONT_SIZE + 2, GREEN_TEXT);
+      else
+      {
+        const bool affordable = state.totalEarnings >= HERO_BUILD_L2_PRICE;
+        if (gui::button(upgrade, TextFormat("2. úroveň za %d", HERO_BUILD_L2_PRICE)) &&
+            result == HeroShopResult::None && affordable)
+        {
+          state.totalEarnings -= HERO_BUILD_L2_PRICE;
+          state.upgrades[heroBuildL2Key(type)] = 1;
+          result = HeroShopResult::Purchased;
+        }
+        const std::string note = affordable ? "výdělků"
+                                            : "chybí " + std::to_string(HERO_BUILD_L2_PRICE - state.totalEarnings) +
+                                                " výdělků";
+        gui::drawTextCentered(gui::regularFont(), note.c_str(),
+                              {upgrade.x + upgrade.width / 2, upgrade.y + upgrade.height + 14},
+                              gui::REGULAR_FONT_SIZE, affordable ? gui::color::textDim : RED_TEXT);
+      }
+    }
+    else if (unlocked)
     {
       gui::drawTextCentered(gui::boldFont(), info.heroKey ? "Odemčeno" : "Od začátku",
                             {button.x + button.width / 2, button.y + button.height / 2}, gui::BOLD_FONT_SIZE,

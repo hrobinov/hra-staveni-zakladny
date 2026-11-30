@@ -1,6 +1,9 @@
 #include <raylib.h>
+#include <rlgl.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <chrono>
 #include <thread>
 #include <cstdio>
@@ -16,13 +19,16 @@
 #include "hero_shop.h"
 #include "base_screen.h"
 #include "buildings_shop.h"
+#include "upgrades_screen.h"
 #include "save.h"
 #include "start_screens.h"
+#include "waves_screen.h"
+#include "zombies_screen.h"
 
 namespace
 {
 const char* const GAME_TITLE = "Stavění základny";
-const char* const GAME_VERSION = "verze 0.6.0";
+const char* const GAME_VERSION = "verze 0.11.0";
 
 const float MENU_WIDTH = 380.0f;
 const float BUTTON_HEIGHT = 44.0f;
@@ -38,6 +44,8 @@ enum class MenuAction
   Buildings,
   Heroes,
   Base,
+  Waves,
+  Zombies,
   Exit,
 };
 
@@ -52,7 +60,7 @@ MenuAction drawMainMenu(const GameState& state, const std::string& savedAt)
   const float screenWidth = static_cast<float>(GetScreenWidth());
   const float screenHeight = static_cast<float>(GetScreenHeight());
 
-  const float contentHeight = 6 * BUTTON_HEIGHT + 4 * BUTTON_GAP + SEPARATOR_BLOCK;
+  const float contentHeight = 8 * BUTTON_HEIGHT + 6 * BUTTON_GAP + SEPARATOR_BLOCK;
   const float panelHeight = panelHeightFor(contentHeight);
   const float titleHeight = 80.0f;
   const float earningsHeight = 26.0f;
@@ -83,6 +91,8 @@ MenuAction drawMainMenu(const GameState& state, const std::string& savedAt)
   menuButton("Budovy", MenuAction::Buildings);
   menuButton("Hrdinové", MenuAction::Heroes);
   menuButton("Tvoje základna", MenuAction::Base);
+  menuButton("Vlny", MenuAction::Waves);
+  menuButton("Typy zombíků", MenuAction::Zombies);
 
   // Místo běžné mezery oddělovač mezi menu a tlačítkem Konec.
   buttonY -= BUTTON_GAP;
@@ -169,7 +179,33 @@ struct App
   bool inHeroShop = false;          // otevřený obchod Hrdinové
   bool inBaseScreen = false;        // otevřená obrazovka Tvoje základna
   bool inBuildingsShop = false;     // otevřený obchod Budovy
+  bool inUpgradesScreen = false;    // otevřená Dlouhodobá vylepšení
+  bool inWavesScreen = false;       // otevřená obrazovka Vlny
+  bool inZombiesScreen = false;     // otevřená obrazovka Typy zombíků
+
+  // Psaní po stisku F3 (tajné heslo).
+  bool consoleOpen = false;
+  std::string consoleText;
+  std::string toastText;            // krátká zpráva nahoře (např. „+1000 zlaťáků“)
+  float toastTime = 0.0f;
 };
+
+// Tajné heslo se v kódu neukládá čitelně, jen jeho otisk (FNV-1a), protože
+// kód je na GitHubu veřejný.
+const uint64_t SECRET_HASH = 0xbe568c334eb9860aull;
+const int SECRET_REWARD = 1000;
+const int CONSOLE_MAX_LENGTH = 30;
+
+uint64_t hashText(const std::string& text)
+{
+  uint64_t hash = 0xcbf29ce484222325ull;
+  for (unsigned char ch : text)
+  {
+    hash ^= ch;
+    hash *= 0x100000001b3ull;
+  }
+  return hash;
+}
 
 bool saveIfAllowed(App& app)
 {
@@ -208,7 +244,8 @@ void createSlot(App& app, std::string name)
 void closeSlot(App& app)
 {
   app.game.reset();
-  app.inHeroShop = app.inBaseScreen = app.inBuildingsShop = false;
+  app.inHeroShop = app.inBaseScreen = app.inBuildingsShop = app.inWavesScreen = app.inZombiesScreen =
+    app.inUpgradesScreen = false;
   app.saveFailed = false;
   app.savePath.clear();
   app.state = GameState{};
@@ -312,8 +349,112 @@ bool updateStartScreens(App& app)
   return false;
 }
 
+// Heslo zadané po F3. Špatný text neudělá nic.
+void runConsoleCommand(App& app, const std::string& text)
+{
+  if (hashText(text) != SECRET_HASH)
+    return;
+  if (app.game)
+  {
+    app.game->addGold(SECRET_REWARD);
+    app.toastText = "+" + std::to_string(SECRET_REWARD) + " zlaťáků!";
+  }
+  else if (app.screen == AppScreen::Menu)
+  {
+    app.state.totalEarnings += SECRET_REWARD;
+    saveIfAllowed(app);
+    app.toastText = "+" + std::to_string(SECRET_REWARD) + " výdělků!";
+  }
+  else
+    return;  // na úvodní obrazovce není kam peníze dát
+  app.toastTime = 2.5f;
+}
+
+void updateConsole(App& app)
+{
+  // Při zadávání jména nové hry se F3 nepoužívá (písmena patří do jména).
+  if (app.screen != AppScreen::NewGame && IsKeyPressed(KEY_F3))
+  {
+    app.consoleOpen = !app.consoleOpen;
+    app.consoleText.clear();
+  }
+  if (!app.consoleOpen)
+    return;
+
+  for (int ch = GetCharPressed(); ch > 0; ch = GetCharPressed())
+    if (ch >= 32 && ch != 127 && static_cast<int>(app.consoleText.size()) < CONSOLE_MAX_LENGTH * 4)
+    {
+      int size = 0;
+      const char* utf8 = CodepointToUTF8(ch, &size);
+      app.consoleText.append(utf8, static_cast<size_t>(size));
+    }
+  if (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE))
+  {
+    while (!app.consoleText.empty() && (static_cast<unsigned char>(app.consoleText.back()) & 0xC0) == 0x80)
+      app.consoleText.pop_back();
+    if (!app.consoleText.empty())
+      app.consoleText.pop_back();
+  }
+  if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER))
+  {
+    runConsoleCommand(app, app.consoleText);
+    app.consoleOpen = false;
+    app.consoleText.clear();
+  }
+  else if (IsKeyPressed(KEY_ESCAPE))
+  {
+    app.consoleOpen = false;
+    app.consoleText.clear();
+  }
+}
+
+void drawConsoleAndToast(App& app)
+{
+  const float screenWidth = static_cast<float>(GetScreenWidth());
+  if (app.consoleOpen)
+  {
+    const float width = std::min(460.0f, screenWidth - 32.0f);
+    const Rectangle box = {(screenWidth - width) / 2, 16, width, 48};
+    DrawRectangleRec({box.x + 4, box.y + 5, box.width, box.height}, Color{0, 0, 0, 120});
+    DrawRectangleRec(box, gui::color::edgeDark);
+    DrawRectangleRec({box.x + 2, box.y + 2, box.width - 4, box.height - 4}, Color{24, 23, 22, 245});
+    DrawRectangleLinesEx({box.x + 2, box.y + 2, box.width - 4, box.height - 4}, 2.0f, Color{242, 163, 58, 255});
+    const Vector2 labelSize = MeasureTextEx(gui::regularFont(), "F3 >", gui::REGULAR_FONT_SIZE, 0.0f);
+    DrawTextEx(gui::regularFont(), "F3 >", {box.x + 12, box.y + (box.height - labelSize.y) / 2},
+               gui::REGULAR_FONT_SIZE, 0.0f, gui::color::textDim);
+    const float textX = box.x + 20 + labelSize.x;
+    const float textY = box.y + (box.height - gui::BOLD_FONT_SIZE) / 2;
+    DrawTextEx(gui::boldFont(), app.consoleText.c_str(), {textX, textY}, gui::BOLD_FONT_SIZE, 0.0f, gui::color::text);
+    const Vector2 textSize = MeasureTextEx(gui::boldFont(), app.consoleText.c_str(), gui::BOLD_FONT_SIZE, 0.0f);
+    if (std::fmod(GetTime(), 1.0) < 0.55)
+      DrawRectangleRec({textX + textSize.x + 2, box.y + 12, 2, box.height - 24}, gui::color::text);
+  }
+
+  if (app.toastTime > 0.0f)
+  {
+    app.toastTime -= GetFrameTime();
+    const float alpha = std::clamp(app.toastTime, 0.0f, 1.0f);
+    const float size = 40.0f;
+    const Vector2 center = {screenWidth / 2, 110};
+    gui::drawTextCentered(gui::titleFont(), app.toastText.c_str(), {center.x + 2, center.y + 3}, size,
+                          Fade(BLACK, alpha));
+    gui::drawTextCentered(gui::titleFont(), app.toastText.c_str(), center, size, Fade(Color{255, 228, 130, 255}, alpha));
+  }
+}
+
+void updateAndDrawScreens(App& app);
+
 // Jeden snímek: vykreslí obrazovku a zpracuje kliknutí.
 void updateAndDraw(App& app)
+{
+  updateConsole(app);
+  if (app.game)
+    app.game->setKeyboardBlocked(app.consoleOpen);
+  updateAndDrawScreens(app);
+  drawConsoleAndToast(app);
+}
+
+void updateAndDrawScreens(App& app)
 {
   gui::beginFrame();
 
@@ -338,6 +479,41 @@ void updateAndDraw(App& app)
   if (updateStartScreens(app))
   {
     drawVersion();
+    gui::endFrame();
+    return;
+  }
+
+  if (app.inZombiesScreen)
+  {
+    if (drawZombiesScreen(app.state))
+      app.inZombiesScreen = false;
+    drawVersion();
+    gui::endFrame();
+    return;
+  }
+
+  if (app.inWavesScreen)
+  {
+    if (drawWavesScreen(app.state))
+      app.inWavesScreen = false;
+    drawVersion();
+    gui::endFrame();
+    return;
+  }
+
+  if (app.inUpgradesScreen)
+  {
+    switch (drawUpgradesScreen(app.state))
+    {
+      case UpgradesScreenResult::Purchased:
+        saveIfAllowed(app);  // koupené se hned uloží
+        break;
+      case UpgradesScreenResult::Back:
+        app.inUpgradesScreen = false;
+        break;
+      case UpgradesScreenResult::None:
+        break;
+    }
     gui::endFrame();
     return;
   }
@@ -410,11 +586,17 @@ void updateAndDraw(App& app)
       case MenuAction::Base:
         app.inBaseScreen = true;
         break;
+      case MenuAction::Waves:
+        app.inWavesScreen = true;
+        break;
+      case MenuAction::Zombies:
+        app.inZombiesScreen = true;
+        break;
       case MenuAction::Buildings:
         app.inBuildingsShop = true;
         break;
       case MenuAction::Upgrades:
-        // Zatím nic nedělají.
+        app.inUpgradesScreen = true;
         break;
       case MenuAction::Exit:
         // Uložit a zpátky na úvodní obrazovku (Vytvořit hru / Načíst hru / Konec).
@@ -455,12 +637,30 @@ void updateAndDraw(App& app)
 // --play N spustí hru a odsimuluje N sekund; --auto-soldiers při tom kupuje
 // vojáky na volná políčka, kdykoli je na ně zlato; --auto-merge spojuje
 // vojáky stejné úrovně, když jsou všechna políčka plná.
+bool godModeForTest = false;
+bool fastForTest = false;
+bool unitGalleryForTest = false;  // --unit-gallery: místo hry obrázek všech hrdinů     // --fast: odemkne a zapne rychlost 2×
+int slotMenuForTest = -1;     // --slot-menu N: nabídka pravého tlačítka (0–2 hrdina, 10+ budova)  // --god: domeček v simulaci nejde zničit (zkouška rychlosti)
+
 void renderScreenshot(App& app, const char* path)
 {
   RenderTexture2D target = LoadRenderTexture(GetScreenWidth(), GetScreenHeight());
-  BeginTextureMode(target);
-  updateAndDraw(app);
-  EndTextureMode();
+  // Vykreslí se 3×, změří se poslední (první snímek bývá pomalejší kvůli přípravě).
+  double drawStart = 0.0;
+  for (int pass = 0; pass < 3; ++pass)
+  {
+    drawStart = GetTime();
+    BeginTextureMode(target);
+    updateAndDraw(app);
+    EndTextureMode();
+    rlDrawRenderBatchActive();
+  }
+  if (app.game)
+  {
+    std::printf("SNIMEK: vykresleni %.1f ms, zombiku %zu\n", (GetTime() - drawStart) * 1000.0,
+                app.game->getZombieCount());
+    std::fflush(stdout);
+  }
 
   Image image = LoadImageFromTexture(target.texture);
   ImageFlipVertical(&image);
@@ -476,22 +676,67 @@ void renderScreenshot(App& app, const char* path)
   UnloadRenderTexture(target);
 }
 
-void simulateGame(App& app, float seconds, bool autoSoldiers, bool autoMerge, bool autoRockets, bool autoEarners)
+// Vývojářský obrázek všech hrdinů ve všech úrovních (--unit-gallery cesta.png).
+void renderUnitGallery(const char* path)
+{
+  RenderTexture2D target = LoadRenderTexture(GetScreenWidth(), GetScreenHeight());
+  BeginTextureMode(target);
+  ClearBackground(Color{74, 104, 52, 255});
+  const float size = 170.0f;
+  for (int type = 0; type < game::UNIT_TYPE_COUNT; ++type)
+    for (int level = 1; level <= game::unitInfo(static_cast<game::UnitType>(type)).maxLevel; ++level)
+    {
+      game::Soldier unit;
+      unit.type = static_cast<game::UnitType>(type);
+      unit.level = level;
+      unit.aimAngle = -PI / 4;
+      const Vector2 center = {200.0f + (level - 1) * 400.0f, 120.0f + type * 220.0f};
+      game::drawUnit(center, size, unit, 1.0f);
+      const char* label = TextFormat("%s %d", game::unitInfo(unit.type).name, level);
+      DrawTextEx(gui::boldFont(), label, {center.x - 60, center.y + 80}, gui::BOLD_FONT_SIZE, 0.0f, WHITE);
+    }
+  EndTextureMode();
+  Image image = LoadImageFromTexture(target.texture);
+  ImageFlipVertical(&image);
+  ExportImage(image, path);
+  UnloadImage(image);
+  UnloadRenderTexture(target);
+}
+
+void simulateGame(App& app, float seconds, bool autoSoldiers, bool autoMerge, bool autoRockets, bool autoEarners,
+                  bool autoSnipers, bool autoLongEarners)
 {
   if (autoRockets)
     app.state.heroes["raketometnik"] = 1;  // jen v paměti, nic se neukládá
+  if (autoSnipers)
+    app.state.heroes["sniper"] = 1;
   if (autoEarners)
     app.state.buildings["vydelavarna"] = 1;
+  if (autoLongEarners)
+    app.state.buildings["dlouha_vydelavarna"] = 1;
+  const int64_t earningsBefore = app.state.totalEarnings;
   app.game = std::make_unique<game::Game>(app.state);
+  app.game->setInvincibleForTest(godModeForTest);
+  if (fastForTest)
+  {
+    app.state.upgrades[game::SPEED_UPGRADE_KEY] = 1;  // jen v paměti
+    app.game->toggleFast();
+  }
+  double slowestUpdate = 0.0;
+  size_t mostZombies = 0;
   const float dt = 1.0f / 60.0f;
   for (float t = 0.0f; t < seconds && !app.game->isGameOver() && !app.game->isVictory(); t += dt)
   {
-    if (autoSoldiers || autoRockets || autoEarners)
+    if (autoSoldiers || autoRockets || autoEarners || autoSnipers || autoLongEarners)
       for (int y = -1; y <= 1; ++y)
         for (int x = -1; x <= 1; ++x)
         {
+          if (autoLongEarners && app.game->isTileFree({x, y}))
+            app.game->tryBuyBuilding(game::BuildingType::LongEarner, {x, y});
           if (autoEarners && app.game->isTileFree({x, y}))
             app.game->tryBuyBuilding(game::BuildingType::Earner, {x, y});
+          if (autoSnipers && app.game->isTileFree({x, y}))
+            app.game->tryBuyUnit(game::UnitType::Sniper, {x, y});
           if (autoRockets && app.game->isTileFree({x, y}))
             app.game->tryBuyUnit(game::UnitType::Rocketeer, {x, y});
           if (autoSoldiers)
@@ -509,27 +754,158 @@ void simulateGame(App& app, float seconds, bool autoSoldiers, bool autoMerge, bo
           merged = app.game->canMerge(from, to) && app.game->moveSoldier(from, to) == game::MoveResult::Merged;
         }
     }
+    const double updateStart = GetTime();
     app.game->update(dt);
+    slowestUpdate = std::max(slowestUpdate, GetTime() - updateStart);
+    mostZombies = std::max(mostZombies, app.game->getZombieCount());
   }
+  std::printf("RYCHLOST: nejpomalejsi krok simulace %.2f ms, nejvic zombiku najednou %zu\n", slowestUpdate * 1000.0,
+              mostZombies);
   const game::Game& g = *app.game;
   int levels[4] = {};
   int rockets = 0;
   for (int i = 0; i < 9; ++i)
     if (const game::Soldier* unit = g.soldierAt({i % 3 - 1, i / 3 - 1}))
     {
-      if (unit->type == game::UnitType::Rocketeer)
+      if (unit->type != game::UnitType::Soldier)
         ++rockets;
       else
         ++levels[unit->level];
     }
   std::printf("SIMULACE: cas=%.1f s, vlna=%d, zabito=%d, zlato=%d, zivoty=%d, vojaci uroven 1/2/3=%d/%d/%d, "
-              "raketometnici=%d, budovy=%zu, zombiku=%zu, konec=%s\n",
+              "ostatni hrdinove=%d, budovy=%zu, zombiku=%zu, dohrane vlny=%lld, konec=%s\n",
               g.getTime(), g.getWave(), g.getKills(), g.getGold(), g.getBaseHp(), levels[1], levels[2], levels[3],
-              rockets, g.getBuildingCount(), g.getZombieCount(), g.isGameOver() ? "prohra" : (g.isVictory() ? "vyhra" : "ne"));
+              rockets, g.getBuildingCount(), g.getZombieCount(), static_cast<long long>(app.state.wavesCompleted), g.isGameOver() ? "prohra" : (g.isVictory() ? "vyhra" : "ne"));
+  std::printf("VYDELKY: +%lld (celkem %lld)\n", static_cast<long long>(app.state.totalEarnings - earningsBefore),
+              static_cast<long long>(app.state.totalEarnings));
   std::fflush(stdout);
 }
 // Vývojářský test ukládání (spouštět s HRA_SAVES_DIR = testovací složka):
 // vytvoří dvě hry, jednu otevře, jednu smaže a vypíše, co v seznamu zbylo.
+// Vývojářský test jednotek (nic neukládá): spojování raketometníků a dlouhodobá vydělávárna.
+int runUnitSelfTest()
+{
+  GameState state;
+  state.heroes["raketometnik"] = 1;
+  state.buildings["dlouha_vydelavarna"] = 1;
+  game::Game g(state);
+  g.addGold(1000);
+  auto show = [&](game::Tile tile, const char* what) {
+    const game::Soldier* s = g.soldierAt(tile);
+    if (!s)
+    {
+      std::printf("%s: nic\n", what);
+      return;
+    }
+    std::printf("%s: uroven %d, zivoty %d/%d, zraneni %g, strili za %g s, prodej %d\n", what, s->level, s->hp,
+                game::unitMaxHp(s->type, s->level), static_cast<double>(game::unitDamage(s->type, s->level)),
+                static_cast<double>(game::unitAttackInterval(s->type, s->level)), g.sellPriceAt(tile));
+  };
+  const game::UnitType rocket = game::UnitType::Rocketeer;
+  g.tryBuyUnit(rocket, {-1, -1});
+  g.tryBuyUnit(rocket, {0, -1});
+  show({-1, -1}, "1. uroven");
+  std::printf("spojeni 1+1: %d\n", static_cast<int>(g.moveSoldier({-1, -1}, {0, -1})));
+  show({0, -1}, "po spojeni 1+1");
+  g.tryBuyUnit(rocket, {1, -1});
+  g.tryBuyUnit(rocket, {1, -1});  // postavení na 1. úroveň = rovnou 2. úroveň
+  show({1, -1}, "postaveny na sebe");
+  std::printf("spojeni 2+2: %d\n", static_cast<int>(g.moveSoldier({0, -1}, {1, -1})));
+  show({1, -1}, "po spojeni 2+2");
+  g.tryBuyUnit(rocket, {-1, 1});
+  g.tryBuyUnit(rocket, {-1, 1});
+  g.tryBuyUnit(rocket, {0, 1});
+  g.tryBuyUnit(rocket, {0, 1});
+  g.moveSoldier({-1, 1}, {0, 1});
+  std::printf("spojeni 3+3 (nema jit): %d\n", static_cast<int>(g.canMerge({1, -1}, {0, 1})));
+
+  // Cílení: voják s nejbližším a s nejnebezpečnějším; blíž je základní, dál velký zombík.
+  for (int mode = 0; mode < 2; ++mode)
+  {
+    GameState targetState;
+    game::Game tg(targetState);
+    tg.tryBuyUnit(game::UnitType::Soldier, {0, -1});
+    tg.setSoldierTarget({0, -1}, mode == 0 ? game::TargetMode::Nearest : game::TargetMode::Dangerous);
+    const int near = tg.spawnZombieForTest(game::ZOMBIE_BASIC, {0.0f, -2.6f});
+    const int far = tg.spawnZombieForTest(game::ZOMBIE_BIG, {0.0f, -4.2f});
+    for (int i = 0; i < 60 * 4; ++i)
+      tg.update(1.0f / 60.0f);
+    std::printf("cil %s: zakladni %g/5, velky %g/20\n", mode == 0 ? "nejblizsi" : "nejnebezpecnejsi",
+                static_cast<double>(tg.zombieHpForTest(near)), static_cast<double>(tg.zombieHpForTest(far)));
+  }
+
+  // Stavění rovnou 2. úrovně (vylepšení za 1000 v obchodě Hrdinové).
+  {
+    GameState s4;
+    s4.heroes["raketometnik"] = 1;
+    s4.upgrades[game::heroBuildL2Key(game::UnitType::Soldier)] = 1;
+    s4.upgrades[game::heroBuildL2Key(game::UnitType::Rocketeer)] = 1;
+    game::Game g4(s4);
+    g4.addGold(200);
+    int before4 = g4.getGold();
+    g4.tryBuyUnit(game::UnitType::Soldier, {-1, -1});
+    const game::Soldier* a = g4.soldierAt({-1, -1});
+    std::printf("vojak rovnou 2: stal %d, uroven %d, zivoty %d\n", before4 - g4.getGold(), a ? a->level : 0,
+                a ? a->hp : 0);
+    before4 = g4.getGold();
+    g4.tryBuyUnit(game::UnitType::Soldier, {-1, -1});
+    std::printf("2 na 2: stal %d, uroven %d\n", before4 - g4.getGold(), a ? g4.soldierAt({-1, -1})->level : 0);
+    before4 = g4.getGold();
+    g4.tryBuyUnit(game::UnitType::Rocketeer, {1, -1});
+    const game::Soldier* r = g4.soldierAt({1, -1});
+    std::printf("raketometnik rovnou 2: stal %d, uroven %d, zivoty %d\n", before4 - g4.getGold(), r ? r->level : 0,
+                r ? r->hp : 0);
+    g4.setHeroBuildLevel(game::UnitType::Soldier, 1);
+    g4.tryBuyUnit(game::UnitType::Soldier, {0, -1});
+    std::printf("zpet na 1: uroven %d; 1 na 2 nejde: %d\n", g4.soldierAt({0, -1})->level,
+                static_cast<int>(g4.canBuy(game::UnitType::Soldier, {1, -1})));
+    GameState s5;
+    game::Game g5(s5);
+    g5.setHeroBuildLevel(game::UnitType::Soldier, 2);
+    std::printf("bez vylepseni stavi uroven %d\n", g5.getHeroBuildLevel(game::UnitType::Soldier));
+  }
+
+  // Lepší vydělávárna (2. úroveň), kamenný domeček a rychlost 2×.
+  {
+    GameState s2;
+    s2.buildings["vydelavarna"] = 2;
+    s2.upgrades[game::HOUSE_UPGRADE_KEY] = 3;
+    s2.upgrades[game::SPEED_UPGRADE_KEY] = 1;
+    game::Game g2(s2);
+    g2.addGold(100);
+    const int startGold = g2.getGold();
+    std::printf("domecek 3. uroven: zivoty %d, stavi se vydelavarna %d. urovne\n", g2.getBaseHp(),
+                g2.getBuildLevel(game::BuildingType::Earner));
+    g2.tryBuyBuilding(game::BuildingType::Earner, {1, 0});
+    const int afterBuy = g2.getGold();
+    for (int i = 0; i < 60 * 5 + 3; ++i)
+      g2.update(1.0f / 60.0f);
+    std::printf("vydelavarna 2: zlato %d -> %d (koupe) -> %d za 5 s (domek +3, vydelavarna +2), prodej %d\n", startGold,
+                afterBuy, g2.getGold(), g2.sellPriceAt({1, 0}));
+    const float t0 = g2.getTime();
+    g2.toggleFast();
+    for (int i = 0; i < 60; ++i)
+      g2.update(1.0f / 60.0f);
+    std::printf("rychlost 2x: za 1 s skutecneho casu ubehlo %.2f s hry\n", static_cast<double>(g2.getTime() - t0));
+    GameState s3;
+    game::Game g3(s3);
+    g3.toggleFast();
+    std::printf("bez vylepseni jde zrychlit: %d\n", g3.isFast());
+  }
+
+  const int64_t before = state.totalEarnings;
+  const int goldBefore = g.getGold();
+  std::printf("dlouhodoba vydelavarna koupena: %d\n", g.tryBuyBuilding(game::BuildingType::LongEarner, {1, 1}));
+  const int goldAfterBuy = g.getGold();
+  for (int i = 0; i < 60 * 9 + 6; ++i)  // 9,1 s (ještě před první vlnou)
+    g.update(1.0f / 60.0f);
+  std::printf("za 9,1 s: vydelky +%lld, zlato %d -> %d (koupe) -> %d, prodej %d\n",
+              static_cast<long long>(state.totalEarnings - before), goldBefore, goldAfterBuy, g.getGold(),
+              g.sellPriceAt({1, 1}));
+  std::fflush(stdout);
+  return 0;
+}
+
 int runSaveSelfTest()
 {
   App app;
@@ -573,14 +949,25 @@ int main(int argc, char** argv)
   bool autoMerge = false;
   bool autoRockets = false;
   bool autoEarners = false;
+  bool autoSnipers = false;
+  bool autoLongEarners = false;
+  int sellTest = 0;  // --sell: otevře prodej prvního hrdiny, --sell-now: rovnou prodá
   bool openShop = false;
   bool openBaseScreen = false;
   bool openBuildingsShop = false;
+  bool openUpgrades = false;
+  int startGoldLevelForTest = -1;
+  int wavesDoneForTest = -1;
+  int zombiesScreenForTest = -1;  // --zombies 0/1: obrazovka Typy zombíků (viděl / neviděl)
+  const char* typeText = nullptr;     // --type: jako by se po F3 napsalo a dalo Enter
+  const char* consoleText = nullptr;  // --console: otevřené psaní s textem
   std::string openScreen;  // --start / --new-game / --load-list
   int houseLevelForTest = 0;
   int extraTilesForTest = 0;
   for (int i = 1; i < argc; ++i)
-    if (std::string(argv[i]) == "--selftest-saves")
+    if (std::string(argv[i]) == "--selftest-units")
+      return runUnitSelfTest();
+    else if (std::string(argv[i]) == "--selftest-saves")
       return runSaveSelfTest();
 
   for (int i = 1; i < argc; ++i)
@@ -598,12 +985,40 @@ int main(int argc, char** argv)
       autoRockets = true;
     else if (arg == "--auto-earners")
       autoEarners = true;
+    else if (arg == "--auto-snipers")
+      autoSnipers = true;
+    else if (arg == "--auto-long-earners")
+      autoLongEarners = true;
+    else if (arg == "--god")
+      godModeForTest = true;
+    else if (arg == "--fast")
+      fastForTest = true;
+    else if (arg == "--unit-gallery")
+      unitGalleryForTest = true;
+    else if (arg == "--slot-menu" && i + 1 < argc)
+      slotMenuForTest = std::atoi(argv[++i]);
+    else if (arg == "--sell")
+      sellTest = 1;
+    else if (arg == "--sell-now")
+      sellTest = 2;
     else if (arg == "--shop")
       openShop = true;
     else if (arg == "--base")
       openBaseScreen = true;
     else if (arg == "--buildings")
       openBuildingsShop = true;
+    else if (arg == "--upgrades")
+      openUpgrades = true;
+    else if (arg == "--start-gold" && i + 1 < argc)
+      startGoldLevelForTest = std::atoi(argv[++i]);
+    else if (arg == "--type" && i + 1 < argc)
+      typeText = argv[++i];
+    else if (arg == "--console" && i + 1 < argc)
+      consoleText = argv[++i];
+    else if (arg == "--zombies" && i + 1 < argc)
+      zombiesScreenForTest = std::atoi(argv[++i]);
+    else if (arg == "--waves" && i + 1 < argc)
+      wavesDoneForTest = std::atoi(argv[++i]);
     else if (arg == "--start" || arg == "--new-game" || arg == "--load-list" || arg == "--confirm-delete")
       openScreen = arg;
     else if (arg == "--house-level" && i + 1 < argc)
@@ -644,14 +1059,67 @@ int main(int argc, char** argv)
     app.inHeroShop = openShop;
     app.inBaseScreen = openBaseScreen;
     app.inBuildingsShop = openBuildingsShop;
+    app.inUpgradesScreen = openUpgrades;
+    if (startGoldLevelForTest >= 0)
+      app.state.upgrades[game::START_GOLD_UPGRADE_KEY] = startGoldLevelForTest;  // jen v paměti
+    if (zombiesScreenForTest >= 0)
+    {
+      app.inZombiesScreen = true;
+      for (int k = 0; k < zombiesScreenForTest && k < game::ZOMBIE_TYPE_COUNT; ++k)
+        app.state.zombiesSeen[game::ZOMBIE_TYPES[k].key] = 1;  // jen v paměti
+    }
+    if (wavesDoneForTest >= 0)
+    {
+      app.inWavesScreen = true;
+      app.state.wavesCompleted = wavesDoneForTest;  // jen v paměti
+    }
     if (houseLevelForTest > 0)
       app.state.upgrades[game::HOUSE_UPGRADE_KEY] = houseLevelForTest;  // jen v paměti
     // Pro test rozšíření: přidá políčka doprava od základny (jen v paměti).
     for (int i = 0; i < extraTilesForTest; ++i)
       app.state.extraTiles[std::to_string(2 + i / 3) + "," + std::to_string(i % 3 - 1)] = 1;
     if (playSeconds >= 0.0f)
-      simulateGame(app, playSeconds, autoSoldiers, autoMerge, autoRockets, autoEarners);
-    renderScreenshot(app, screenshotPath);
+      simulateGame(app, playSeconds, autoSoldiers, autoMerge, autoRockets, autoEarners, autoSnipers, autoLongEarners);
+    if (fastForTest)
+      app.state.upgrades[game::SPEED_UPGRADE_KEY] = 1;  // jen v paměti
+    if (slotMenuForTest >= 0 && app.game)
+      app.game->openSlotMenu(slotMenuForTest < 10 ? slotMenuForTest : -1,
+                             slotMenuForTest >= 10 ? slotMenuForTest - 10 : -1);
+    if (sellTest > 0 && app.game)
+      for (int i = 0; i < 9; ++i)
+      {
+        const game::Tile tile = {i % 3 - 1, i / 3 - 1};
+        const int price = app.game->sellPriceAt(tile);
+        if (price < 0)
+          continue;
+        const int goldBefore = app.game->getGold();
+        const size_t units = app.game->getSoldierCount() + app.game->getBuildingCount();
+        if (sellTest == 1)
+          app.game->openSellDialog(tile);
+        else
+          app.game->sellAt(tile);
+        std::printf("PRODEJ: policko %d,%d cena=%d, zlato %d -> %d, hrdinu+budov %zu -> %zu\n", tile.x, tile.y, price,
+                    goldBefore, app.game->getGold(), units,
+                    app.game->getSoldierCount() + app.game->getBuildingCount());
+        std::fflush(stdout);
+        break;
+      }
+    if (typeText)
+    {
+      runConsoleCommand(app, typeText);
+      std::printf("PSANI: \"%s\" -> zlato=%d, vydelky=%lld\n", typeText, app.game ? app.game->getGold() : -1,
+                  static_cast<long long>(app.state.totalEarnings));
+      std::fflush(stdout);
+    }
+    if (consoleText)
+    {
+      app.consoleOpen = true;
+      app.consoleText = consoleText;
+    }
+    if (unitGalleryForTest)
+      renderUnitGallery(screenshotPath);
+    else
+      renderScreenshot(app, screenshotPath);
     app.running = false;
   }
 

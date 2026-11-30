@@ -33,19 +33,6 @@ void drawCoin(Vector2 center, float radius)
   DrawCircleV({center.x - radius * 0.28f, center.y - radius * 0.28f}, radius * 0.28f, GOLD_TEXT);
 }
 
-void drawMiniHouse(Vector2 c, float w)
-{
-  DrawEllipse(static_cast<int>(c.x), static_cast<int>(c.y + 0.36f * w), 0.4f * w, 0.08f * w, Color{0, 0, 0, 70});
-  DrawRectangleRec({c.x - 0.3f * w, c.y - 0.1f * w, 0.6f * w, 0.44f * w}, Color{139, 90, 43, 255});
-  for (float y = c.y - 0.1f * w + 0.09f * w; y < c.y + 0.34f * w; y += 0.09f * w)
-    DrawLineEx({c.x - 0.3f * w, y}, {c.x + 0.3f * w, y}, 1.5f, Color{101, 63, 29, 255});
-  DrawRectangleLinesEx({c.x - 0.3f * w, c.y - 0.1f * w, 0.6f * w, 0.44f * w}, 2.0f, Color{52, 32, 15, 255});
-  DrawTriangle({c.x, c.y - 0.46f * w}, {c.x - 0.42f * w, c.y - 0.08f * w}, {c.x + 0.42f * w, c.y - 0.08f * w},
-               Color{112, 48, 30, 255});
-  DrawRectangleRec({c.x - 0.08f * w, c.y + 0.1f * w, 0.16f * w, 0.24f * w}, Color{74, 44, 20, 255});
-  DrawRectangleRec({c.x + 0.12f * w, c.y + 0.0f * w, 0.12f * w, 0.12f * w}, Color{250, 222, 140, 255});
-}
-
 struct Row
 {
   Rectangle row;
@@ -112,16 +99,20 @@ BuildingsShopResult drawBuildingsShop(GameState& state)
   // --- Domeček ---
   {
     const Row r = layoutRow(x, rowY, rowWidth);
-    drawMiniHouse({r.iconBox.x + r.iconBox.width / 2, r.iconBox.y + r.iconBox.height / 2 + 2}, ICON_SIZE * 0.9f);
     const int level = houseLevel(state);
+    drawHouseShape({r.iconBox.x + r.iconBox.width / 2, r.iconBox.y + r.iconBox.height / 2 + 8}, ICON_SIZE * 0.72f,
+                   level);
     const HouseLevel& now = houseStats(level);
     float textY = r.row.y + 10;
-    drawShadowText(gui::boldFont(), TextFormat("Domeček (základna)  ·  %d. úroveň", level), {r.textX, textY},
+    const char* const HOUSE_NAMES[] = {"Týpí", "Srub", "Kamenný dům"};
+    drawShadowText(gui::boldFont(),
+                   TextFormat("Domeček: %s  ·  %d. úroveň", HOUSE_NAMES[std::clamp(level, 1, 3) - 1], level),
+                   {r.textX, textY},
                    gui::BOLD_FONT_SIZE, gui::color::title);
     textY += 28;
     DrawTextEx(gui::regularFont(),
-               TextFormat("Teď: %d %s  ·  %d %s každé %g s", now.hp, livesWord(now.hp), now.gold, goldWord(now.gold),
-                          static_cast<double>(now.interval)),
+               TextFormat("Teď: %d %s  ·  %d %s %s %g s", now.hp, livesWord(now.hp), now.gold, goldWord(now.gold),
+                          everyWord(now.interval), static_cast<double>(now.interval)),
                {r.textX, textY}, gui::REGULAR_FONT_SIZE, 0.0f, gui::color::text);
     textY += 20;
     if (level < HOUSE_MAX_LEVEL)
@@ -150,34 +141,53 @@ BuildingsShopResult drawBuildingsShop(GameState& state)
     rowY += ROW_HEIGHT + ROW_GAP;
   }
 
-  // --- Budovy k odemčení ---
+  // --- Budovy k odemčení (a jejich lepší úrovně) ---
   for (int i = 0; i < BUILDING_TYPE_COUNT; ++i)
   {
     const BuildingType type = static_cast<BuildingType>(i);
     const BuildingInfo& info = buildingInfo(type);
-    const bool unlocked = isBuildingUnlocked(state, type);
+    const int unlocked = buildingUnlockedLevel(state, type);
+    const int shownLevel = std::max(1, unlocked);
+    const BuildingLevel& now = buildingLevel(type, shownLevel);
     const Row r = layoutRow(x, rowY, rowWidth);
     drawBuildingIcon({r.iconBox.x + r.iconBox.width / 2, r.iconBox.y + r.iconBox.height / 2 + 2}, ICON_SIZE * 0.95f,
-                     type, 0.0f, unlocked ? 1.0f : 0.55f);
+                     type, 0.0f, unlocked > 0 ? 1.0f : 0.55f, shownLevel);
     float textY = r.row.y + 10;
-    drawShadowText(gui::boldFont(), info.name, {r.textX, textY}, gui::BOLD_FONT_SIZE, gui::color::title);
+    const char* title = info.levelCount > 1 && unlocked > 0 ? TextFormat("%s  ·  %d. úroveň", info.name, unlocked)
+                                                             : info.name;
+    drawShadowText(gui::boldFont(), title, {r.textX, textY}, gui::BOLD_FONT_SIZE, gui::color::title);
     textY += 28;
     DrawTextEx(gui::regularFont(), info.description, {r.textX, textY}, gui::REGULAR_FONT_SIZE, 0.0f, gui::color::text);
     textY += 20;
     DrawTextEx(gui::regularFont(),
-               TextFormat("Ve hře stojí %d zlaťáků  ·  %d %s  ·  %d %s každých %g s", info.cost, info.hp,
-                          livesWord(info.hp), info.goldPerTick, goldWord(info.goldPerTick),
-                          static_cast<double>(info.interval)),
+               TextFormat("Ve hře stojí %d zlaťáků  ·  %d %s  ·  %d %s %s %g s", now.cost, now.hp,
+                          livesWord(now.hp), now.goldPerTick, incomeWord(info, now.goldPerTick),
+                          everyWord(now.interval), static_cast<double>(now.interval)),
                {r.textX, textY}, gui::REGULAR_FONT_SIZE, 0.0f, gui::color::textDim);
-    if (unlocked)
-      gui::drawTextCentered(gui::boldFont(), "Odemčeno", {r.button.x + r.button.width / 2,
-                            r.button.y + r.button.height / 2}, gui::BOLD_FONT_SIZE, GREEN_TEXT);
-    else if (buyButton(r.button, "Koupit za " + std::to_string(info.shopPrice), info.shopPrice, state.totalEarnings) &&
-             result == BuildingsShopResult::None)
+    textY += 20;
+    if (unlocked > 0 && unlocked < info.levelCount)
     {
-      state.totalEarnings -= info.shopPrice;
-      state.buildings[info.unlockKey] = 1;
-      result = BuildingsShopResult::Purchased;
+      const BuildingLevel& next = buildingLevel(type, unlocked + 1);
+      DrawTextEx(gui::regularFont(),
+                 TextFormat("Lepší (%d. úroveň): ve hře %d zlaťáků  ·  %d %s  ·  %d %s %s %g s", unlocked + 1, next.cost,
+                            next.hp, livesWord(next.hp), next.goldPerTick, incomeWord(info, next.goldPerTick),
+                            everyWord(next.interval), static_cast<double>(next.interval)),
+                 {r.textX, textY}, gui::REGULAR_FONT_SIZE, 0.0f, GREEN_TEXT);
+    }
+    if (unlocked >= info.levelCount)
+      gui::drawTextCentered(gui::boldFont(), info.levelCount > 1 ? "Nejvyšší úroveň" : "Odemčeno",
+                            {r.button.x + r.button.width / 2, r.button.y + r.button.height / 2}, gui::BOLD_FONT_SIZE,
+                            GREEN_TEXT);
+    else
+    {
+      const int price = buildingLevel(type, unlocked + 1).shopPrice;
+      const std::string label = (unlocked == 0 ? "Koupit za " : "Vylepšit za ") + std::to_string(price);
+      if (buyButton(r.button, label, price, state.totalEarnings) && result == BuildingsShopResult::None)
+      {
+        state.totalEarnings -= price;
+        state.buildings[info.unlockKey] = unlocked + 1;
+        result = BuildingsShopResult::Purchased;
+      }
     }
     rowY += ROW_HEIGHT + ROW_GAP;
   }

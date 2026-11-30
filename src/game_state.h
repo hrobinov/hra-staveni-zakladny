@@ -18,8 +18,10 @@ struct GameState
   std::map<std::string, int64_t> heroes;     // hrdinové a jejich úrovně
   std::map<std::string, int64_t> resources;  // suroviny
   std::map<std::string, int64_t> extraTiles; // koupená políčka na stavění navíc, klíč "x,y"
+  std::map<std::string, int64_t> zombiesSeen; // druhy zombíků, které hráč viděl bojovat
   int64_t gamesStarted = 0;
   int64_t totalEarnings = 0;  // celkové výdělky: penízek za každého zabitého zombíka
+  int64_t wavesCompleted = 0; // nejvyšší dohraná vlna (ukazuje se v menu Vlny)
 
   template <class Archive>
   void serialize(Archive& archive)
@@ -27,11 +29,13 @@ struct GameState
     archive.field("name", this->name);
     archive.field("lastPlayed", this->lastPlayed);
     archive.field("totalEarnings", this->totalEarnings);
+    archive.field("wavesCompleted", this->wavesCompleted);
     archive.field("upgrades", this->upgrades);
     archive.field("buildings", this->buildings);
     archive.field("heroes", this->heroes);
     archive.field("resources", this->resources);
     archive.field("extraTiles", this->extraTiles);
+    archive.field("zombiesSeen", this->zombiesSeen);
     archive.field("gamesStarted", this->gamesStarted);
   }
 };

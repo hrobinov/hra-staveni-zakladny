@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace game
 {
@@ -49,12 +50,34 @@ Game::Game(GameState& persistent)
   , bounds(getAreaBounds(persistent))
 {
   ++this->persistent.gamesStarted;
+  this->gold = startGold(persistent);
+  for (int i = 0; i < UNIT_TYPE_COUNT; ++i)
+    this->heroBuildLevel[i] = heroMaxBuildLevel(persistent, static_cast<UnitType>(i));
+  for (int i = 0; i < BUILDING_TYPE_COUNT; ++i)
+    this->buildLevel[i] = std::max(1, buildingUnlockedLevel(persistent, static_cast<BuildingType>(i)));
   this->houseLevel = game::houseLevel(persistent);
   const HouseLevel& house = houseStats(this->houseLevel);
   this->goldInterval = house.interval;
   this->goldPerTick = house.gold;
   this->baseMaxHp = house.hp;
   this->baseHp = house.hp;
+}
+
+void describeWave(const WaveInfo& wave, char* out, size_t size)
+{
+  int length = std::snprintf(out, size, "%d %s", wave.zombies, zombiesWord(wave.zombies));
+  if (wave.bigZombies > 0 && length >= 0 && static_cast<size_t>(length) < size)
+  {
+    const int n = wave.bigZombies;
+    length += std::snprintf(out + length, size - length, " + %d %s", n,
+                            n == 1 ? "velký" : (n <= 4 ? "velcí" : "velkých"));
+  }
+  if (wave.smallZombies > 0 && length >= 0 && static_cast<size_t>(length) < size)
+  {
+    const int n = wave.smallZombies;
+    std::snprintf(out + length, size - length, " + %d %s", n,
+                  n == 1 ? "malá svině" : (n <= 4 ? "malé svině" : "malých sviní"));
+  }
 }
 
 // ---------- Stavění, přesouvání, spojování ----------
@@ -102,12 +125,15 @@ bool Game::canBuyBuilding(BuildingType type, Tile tile) const
 
 bool Game::tryBuyBuilding(BuildingType type, Tile tile)
 {
-  const BuildingInfo& info = buildingInfo(type);
-  if (!this->canBuyBuilding(type, tile) || this->gold < info.cost)
+  const int level = this->buildLevel[static_cast<int>(type)];
+  const BuildingLevel& info = buildingLevel(type, level);
+  if (!this->canBuyBuilding(type, tile) || level > buildingUnlockedLevel(this->persistent, type) ||
+      this->gold < info.cost)
     return false;
   this->gold -= info.cost;
   Building building;
   building.type = type;
+  building.level = level;
   building.tile = tile;
   building.hp = info.hp;
   building.timer = info.interval;
@@ -123,18 +149,101 @@ void Game::updateBuildings(float dt)
   {
     building.hitFlash = std::max(0.0f, building.hitFlash - dt);
     building.popIn = std::max(0.0f, building.popIn - dt * 3.0f);
-    const BuildingInfo& info = buildingInfo(building.type);
+    const BuildingLevel& info = buildingLevel(building.type, building.level);
+    const bool longTerm = buildingInfo(building.type).longTerm;
     building.timer -= dt;
     while (building.timer <= 0.0f)
     {
       building.timer += info.interval;
-      this->gold += info.goldPerTick;
+      if (longTerm)
+      {
+        // Dlouhodobé výdělky: rovnou do celkových (na vylepšení v menu), ve hře nepomůžou.
+        this->earnedThisRun += info.goldPerTick;
+        this->persistent.totalEarnings += info.goldPerTick;
+      }
+      else
+        this->gold += info.goldPerTick;
       CoinPopup popup;
       popup.position = {building.tile.x - 0.15f, building.tile.y - 0.55f};
       popup.amount = info.goldPerTick;
+      popup.earnings = longTerm;
       this->coinPopups.push_back(popup);
     }
   }
+}
+
+int Game::sellPriceAt(Tile tile) const
+{
+  if (const Soldier* soldier = this->soldierAt(tile))
+    return unitSellPrice(soldier->type, soldier->level);
+  if (const Building* building = this->buildingAt(tile))
+    return buildingLevel(building->type, building->level).cost / 2;
+  return -1;
+}
+
+void Game::setSoldierTarget(Tile tile, TargetMode mode)
+{
+  if (Soldier* soldier = this->findSoldier(tile))
+    soldier->target = mode;
+}
+
+void Game::setHeroBuildLevel(UnitType type, int level)
+{
+  if (level >= 1 && level <= heroMaxBuildLevel(this->persistent, type))
+    this->heroBuildLevel[static_cast<int>(type)] = level;
+}
+
+void Game::setBuildLevel(BuildingType type, int level)
+{
+  if (level >= 1 && level <= buildingUnlockedLevel(this->persistent, type))
+    this->buildLevel[static_cast<int>(type)] = level;
+}
+
+int Game::spawnZombieForTest(int type, Vector2 position)
+{
+  this->spawnZombie(type);
+  Zombie& zombie = this->zombies.back();
+  zombie.position = position;
+  zombie.riseAnim = 0.0f;
+  return zombie.id;
+}
+
+float Game::zombieHpForTest(int id) const
+{
+  for (const Zombie& zombie : this->zombies)
+    if (zombie.id == id)
+      return zombie.hp;
+  return 0.0f;
+}
+
+bool Game::openSellDialog(Tile tile)
+{
+  if (this->screen != Screen::Playing || this->sellPriceAt(tile) < 0)
+    return false;
+  this->sellTile = tile;
+  this->screen = Screen::ConfirmSell;
+  return true;
+}
+
+bool Game::sellAt(Tile tile)
+{
+  const int price = this->sellPriceAt(tile);
+  if (price < 0)
+    return false;
+  std::erase_if(this->soldiers, [&](const Soldier& soldier) { return soldier.tile == tile; });
+  std::erase_if(this->buildings, [&](const Building& building) { return building.tile == tile; });
+  if (this->dragging && this->dragFrom == tile)
+    this->dragging = false;
+  this->gold += price;
+  if (price > 0)
+  {
+    CoinPopup popup;
+    popup.position = {tile.x - 0.15f, tile.y - 0.55f};
+    popup.amount = price;
+    this->coinPopups.push_back(popup);
+  }
+  this->burst(tileCenter(tile), 14, Color{255, 220, 110, 255}, 1.8f, 0.06f, 0.5f);
+  return true;
 }
 
 BuyResult Game::canBuy(UnitType type, Tile tile) const
@@ -146,7 +255,8 @@ BuyResult Game::canBuy(UnitType type, Tile tile) const
   const Soldier* existing = this->soldierAt(tile);
   if (!existing)
     return BuyResult::Place;
-  if (existing->type == type && existing->level == 1 && unitInfo(type).maxLevel >= 2)
+  const int level = this->heroBuildLevel[static_cast<int>(type)];
+  if (existing->type == type && existing->level == level && level < unitInfo(type).maxLevel)
     return BuyResult::Merge;
   return BuyResult::None;
 }
@@ -154,7 +264,8 @@ BuyResult Game::canBuy(UnitType type, Tile tile) const
 bool Game::tryBuyUnit(UnitType type, Tile tile)
 {
   const BuyResult result = this->canBuy(type, tile);
-  const int cost = unitInfo(type).cost;
+  const int level = this->heroBuildLevel[static_cast<int>(type)];
+  const int cost = unitBuildCost(type, level);
   if (result == BuyResult::None || this->gold < cost)
     return false;
   this->gold -= cost;
@@ -162,8 +273,9 @@ bool Game::tryBuyUnit(UnitType type, Tile tile)
   if (result == BuyResult::Merge)
   {
     Soldier* existing = this->findSoldier(tile);
-    existing->hp = mergedHp(existing->hp, unitMaxHp(type, 1), unitMaxHp(type, 1), unitMaxHp(type, 2));  // nový je zdravý
-    existing->level = 2;
+    existing->hp = mergedHp(existing->hp, unitMaxHp(type, level), unitMaxHp(type, level),
+                            unitMaxHp(type, level + 1));  // nový je zdravý
+    existing->level = level + 1;
     existing->popIn = 1.0f;
     this->burst(tileCenter(tile), 18, Color{255, 220, 110, 255}, 2.5f, 0.06f, 0.6f);
     return true;
@@ -171,7 +283,9 @@ bool Game::tryBuyUnit(UnitType type, Tile tile)
 
   Soldier soldier;
   soldier.type = type;
-  soldier.hp = unitMaxHp(type, 1);
+  soldier.target = this->heroTarget[static_cast<int>(type)];
+  soldier.level = level;
+  soldier.hp = unitMaxHp(type, level);
   soldier.tile = tile;
   soldier.popIn = 1.0f;
   // Na začátku míří od domečku ven.
@@ -230,7 +344,13 @@ void Game::update(float dt)
 {
   if (this->screen != Screen::Playing)
     return;
+  this->step(dt);
+  if (this->fast && this->screen == Screen::Playing)
+    this->step(dt);  // 2× rychleji: všechno (i zombíci) udělá dva kroky
+}
 
+void Game::step(float dt)
+{
   this->time += dt;
   this->baseHitFlash = std::max(0.0f, this->baseHitFlash - dt);
 
@@ -264,29 +384,47 @@ void Game::update(float dt)
     this->particles.push_back(smoke);
   }
 
-  // Vlny: zombíci vlny vycházejí rovnoměrně přes celou její délku, první hned na začátku.
-  if (this->wave == 0 && this->time >= PREPARATION_TIME)
+  // Vlny: před každou je WAVE_BREAK sekund klidu; zombíci vlny pak vycházejí rovnoměrně
+  // přes celou její délku, první hned na začátku.
+  this->waveBanner = std::max(0.0f, this->waveBanner - dt);
+  if (this->betweenWaves && this->wave < WAVE_COUNT && this->time >= this->nextWaveTime)
   {
-    this->wave = 1;
-    this->waveStartTime = PREPARATION_TIME;
+    ++this->wave;
+    this->waveStartTime = this->nextWaveTime;
     this->waveSpawned = 0;
+    this->betweenWaves = false;
+    this->waveBanner = WAVE_BANNER_TIME;
   }
-  if (this->wave >= 1)
+  if (this->wave >= 1 && !this->betweenWaves)
   {
     const WaveInfo& info = WAVES[this->wave - 1];
+    const int total = waveTotal(info);
     const float elapsed = this->time - this->waveStartTime;
-    const float spacing = info.duration / static_cast<float>(info.zombies);
-    const int due = std::min(info.zombies, 1 + static_cast<int>(elapsed / spacing));
+    const float spacing = info.duration / static_cast<float>(total);
+    const int due = std::min(total, 1 + static_cast<int>(elapsed / spacing));
     while (this->waveSpawned < due)
     {
-      this->spawnZombie();
+      // Velcí rovnoměrně rozložení mezi všemi, malé svině rovnoměrně mezi zbylými.
+      const int i = this->waveSpawned;
+      const int bigSoFar = (i + 1) * info.bigZombies / total;  // kolik velkých je mezi 0..i
+      const bool big = bigSoFar > i * info.bigZombies / total;
+      int type = big ? ZOMBIE_BIG : ZOMBIE_BASIC;
+      if (!big && info.smallZombies > 0)
+      {
+        const int rank = i - bigSoFar;  // pořadí mezi nevelkými
+        const int others = total - info.bigZombies;
+        if ((rank + 1) * info.smallZombies / others > rank * info.smallZombies / others)
+          type = ZOMBIE_SMALL;
+      }
+      this->spawnZombie(type);
       ++this->waveSpawned;
     }
     if (elapsed >= info.duration && this->wave < WAVE_COUNT)
     {
-      ++this->wave;
-      this->waveStartTime += info.duration;
-      this->waveSpawned = 0;
+      // Vlna přežitá až do konce = dohraná; pak klid před další.
+      this->persistent.wavesCompleted = std::max<int64_t>(this->persistent.wavesCompleted, this->wave);
+      this->betweenWaves = true;
+      this->nextWaveTime = this->waveStartTime + info.duration + WAVE_BREAK;
     }
   }
 
@@ -308,10 +446,11 @@ void Game::update(float dt)
     this->dragging = false;
     this->burst({0, 0}, 40, Color{120, 80, 40, 255}, 3.0f, 0.09f, 1.0f);
   }
-  else if (this->wave == WAVE_COUNT && this->waveSpawned == WAVES[WAVE_COUNT - 1].zombies && this->zombies.empty())
+  else if (this->wave == WAVE_COUNT && this->waveSpawned == waveTotal(WAVES[WAVE_COUNT - 1]) && this->zombies.empty())
   {
     // Poslední vlna celá vyšla a všichni zombíci jsou mrtví.
     this->screen = Screen::Victory;
+    this->persistent.wavesCompleted = WAVE_COUNT;
     this->saveRequested = true;
     this->dragging = false;
     this->burst({0, -0.5f}, 50, Color{255, 220, 110, 255}, 4.0f, 0.08f, 1.5f);
@@ -349,12 +488,15 @@ void Game::updateParticles(float dt)
   std::erase_if(this->particles, [](const Particle& particle) { return particle.age >= particle.life; });
 }
 
-void Game::spawnZombie()
+void Game::spawnZombie(int type)
 {
   std::uniform_real_distribution<float> angleDistribution(0.0f, 2.0f * PI);
   const float angle = angleDistribution(this->random);
   Zombie zombie;
   zombie.id = this->nextZombieId++;
+  zombie.type = type;
+  zombie.hp = ZOMBIE_TYPES[type].hp;
+  zombie.attackCooldown = ZOMBIE_TYPES[type].attackInterval * 0.5f;
   // Kolem celé plochy na stavění, kousek za okrajem obrazovky.
   const Vector2 center = this->bounds.center();
   const float radius =
@@ -363,6 +505,7 @@ void Game::spawnZombie()
   this->burst(zombie.position, 10, Color{96, 74, 48, 255}, 1.4f, 0.06f, 0.6f);  // hlína, jak vylézá
   zombie.walkPhase = angle * 3.0f;
   this->zombies.push_back(zombie);
+  this->persistent.zombiesSeen[ZOMBIE_TYPES[type].key] = 1;  // hráč ho viděl bojovat
 }
 
 void Game::updateSoldiers(float dt)
@@ -377,12 +520,24 @@ void Game::updateSoldiers(float dt)
     const Vector2 position = tileCenter(soldier.tile);
     Zombie* target = nullptr;
     float best = 1e9f;
+    float bestDanger = -1.0f;
     for (Zombie& zombie : this->zombies)
     {
       if (zombie.hp <= 0 || !isInRange(soldier.tile, unitInfo(soldier.type).range, zombie.position))
         continue;
       const float d = distance(position, zombie.position);
-      if (d <= best)
+      if (soldier.target == TargetMode::Dangerous)
+      {
+        // Nejnebezpečnější = kdo nejvíc zraňuje za sekundu; při shodě ten bližší.
+        const ZombieInfo& kind = ZOMBIE_TYPES[zombie.type];
+        const float danger = kind.damage / kind.attackInterval;
+        if (danger < bestDanger || (danger == bestDanger && d > best))
+          continue;
+        bestDanger = danger;
+        best = d;
+        target = &zombie;
+      }
+      else if (d <= best)
       {
         best = d;
         target = &zombie;
@@ -395,7 +550,7 @@ void Game::updateSoldiers(float dt)
     if (soldier.cooldown <= 0.0f)
     {
       const UnitInfo& info = unitInfo(soldier.type);
-      soldier.cooldown = info.attackInterval;
+      soldier.cooldown = info.attackInterval[soldier.level - 1];
       soldier.muzzleFlash = 0.08f;
       const Vector2 muzzle = {position.x + std::cos(soldier.aimAngle) * 0.38f,
                               position.y + std::sin(soldier.aimAngle) * 0.38f};
@@ -406,6 +561,7 @@ void Game::updateSoldiers(float dt)
       bullet.damage = unitDamage(soldier.type, soldier.level);
       bullet.speed = info.projectileSpeed;
       bullet.rocket = soldier.type == UnitType::Rocketeer;
+      bullet.sniper = soldier.type == UnitType::Sniper;
       this->bullets.push_back(bullet);
     }
   }
@@ -423,8 +579,9 @@ void Game::killZombie(Zombie& zombie)
 {
   zombie.hp = 0;
   ++this->kills;
-  this->earnedThisRun += EARNINGS_PER_KILL;
-  this->persistent.totalEarnings += EARNINGS_PER_KILL;
+  const int earnings = ZOMBIE_TYPES[zombie.type].earnings;
+  this->earnedThisRun += earnings;
+  this->persistent.totalEarnings += earnings;
   this->burst(zombie.position, 16, Color{110, 150, 80, 255}, 2.2f, 0.07f, 0.7f);
   this->burst(zombie.position, 8, Color{120, 20, 20, 255}, 1.6f, 0.05f, 0.6f);
 }
@@ -509,29 +666,30 @@ void Game::updateZombies(float dt)
       }
     }
 
+    reach += (ZOMBIE_TYPES[zombie.type].size - 1.0f) * 0.15f;
     if (targetDistance > 0.0f)
       zombie.facing = {(targetPosition.x - zombie.position.x) / targetDistance,
                        (targetPosition.y - zombie.position.y) / targetDistance};
 
     if (targetDistance > reach)
     {
-      const float step = std::min(ZOMBIE_SPEED * dt, targetDistance - reach);
+      const float step = std::min(ZOMBIE_TYPES[zombie.type].speed * dt, targetDistance - reach);
       zombie.position.x += zombie.facing.x * step;
       zombie.position.y += zombie.facing.y * step;
       zombie.walkPhase += dt * 7.0f;
-      zombie.attackCooldown = ATTACK_INTERVAL * 0.5f;
+      zombie.attackCooldown = ZOMBIE_TYPES[zombie.type].attackInterval * 0.5f;
       continue;
     }
 
     zombie.attackCooldown -= dt;
     if (zombie.attackCooldown > 0.0f)
       continue;
-    zombie.attackCooldown = ATTACK_INTERVAL;
+    zombie.attackCooldown = ZOMBIE_TYPES[zombie.type].attackInterval;
     zombie.attackAnim = 0.2f;
     const Vector2 impact = {zombie.position.x + zombie.facing.x * 0.4f, zombie.position.y + zombie.facing.y * 0.4f};
     if (targetSoldier)
     {
-      targetSoldier->hp -= ZOMBIE_DAMAGE;
+      targetSoldier->hp -= ZOMBIE_TYPES[zombie.type].damage;
       targetSoldier->hitFlash = 0.15f;
       this->burst(impact, 6, Color{150, 20, 20, 255}, 1.4f, 0.045f, 0.35f);
       if (targetSoldier->hp <= 0)
@@ -539,7 +697,7 @@ void Game::updateZombies(float dt)
     }
     else if (targetBuilding)
     {
-      targetBuilding->hp -= ZOMBIE_DAMAGE;
+      targetBuilding->hp -= ZOMBIE_TYPES[zombie.type].damage;
       targetBuilding->hitFlash = 0.2f;
       this->burst(impact, 8, Color{140, 95, 50, 255}, 1.6f, 0.05f, 0.45f);
       if (targetBuilding->hp <= 0)
@@ -547,19 +705,34 @@ void Game::updateZombies(float dt)
     }
     else
     {
-      this->baseHp -= ZOMBIE_DAMAGE;
+      if (!this->invincibleForTest)
+        this->baseHp -= ZOMBIE_TYPES[zombie.type].damage;
       this->baseHitFlash = 0.2f;
       this->burst(impact, 8, Color{140, 95, 50, 255}, 1.6f, 0.05f, 0.45f);
     }
   }
 
-  // Zombíci se navzájem odstrkují, aby nestáli v sobě.
-  const float minGap = 0.45f;
-  for (size_t i = 0; i < this->zombies.size(); ++i)
-    for (size_t j = i + 1; j < this->zombies.size(); ++j)
+  // Zombíci se navzájem odstrkují, aby nestáli v sobě (velcí potřebují víc místa).
+  // Seřazení podle x: stačí porovnávat sousedy, kteří jsou blíž než největší mezera
+  // (jinak by to s tisíci zombíků bylo moc pomalé).
+  float maxSize = 0.0f;
+  for (const ZombieInfo& type : ZOMBIE_TYPES)
+    maxSize = std::max(maxSize, type.size);
+  const float maxGap = 0.225f * 2.0f * maxSize;
+  std::vector<int> order(this->zombies.size());
+  for (size_t i = 0; i < order.size(); ++i)
+    order[i] = static_cast<int>(i);
+  std::sort(order.begin(), order.end(), [&](int a, int b) {
+    return this->zombies[a].position.x < this->zombies[b].position.x;
+  });
+  for (size_t oi = 0; oi < order.size(); ++oi)
+    for (size_t oj = oi + 1; oj < order.size(); ++oj)
     {
-      Zombie& a = this->zombies[i];
-      Zombie& b = this->zombies[j];
+      Zombie& a = this->zombies[order[oi]];
+      Zombie& b = this->zombies[order[oj]];
+      if (b.position.x - a.position.x >= maxGap)
+        break;
+      const float minGap = 0.225f * (ZOMBIE_TYPES[a.type].size + ZOMBIE_TYPES[b.type].size);
       const float dx = b.position.x - a.position.x;
       const float dy = b.position.y - a.position.y;
       const float d = std::hypot(dx, dy);
